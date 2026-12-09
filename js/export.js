@@ -1389,8 +1389,10 @@ async function importJSON(rawInput,statusEl){
     if(raw.length>10485760)throw new Error('la copia supera el tamaño máximo de 10 MB');
     var d=normalizeImportedBackup(JSON.parse(raw));
     validateImportData(d);
-    var accepted=await confirmCriticalAction({title:'Importar copia de seguridad',description:'Se mostrarán los datos del archivo y se sustituirán tus datos actuales. Antes se creará una copia de seguridad real de tu estado actual.',counts:backupPreviewCounts(d),phrase:'IMPORTAR',approveLabel:'Importar copia'});
-    if(!accepted)return;
+    var pendingNote=offlineQueue.length?(' Tienes '+offlineQueue.length+' cambios offline pendientes que se descartarán al importar.'):'';
+    var accepted=await confirmCriticalAction({title:'Importar copia de seguridad',description:'Se mostrarán los datos del archivo y se sustituirán tus datos actuales. Antes se creará una copia de seguridad real de tu estado actual.'+pendingNote,counts:backupPreviewCounts(d),phrase:'IMPORTAR',approveLabel:'Importar copia'});
+    if(!accepted){if(s){s.textContent='';s.className='status-msg';}return;}
+    if(offlineQueue.length){offlineQueue=[];await persistOfflineQueue();if(typeof updateSyncTrayBadge==='function')updateSyncTrayBadge();}
     s.textContent='creando copia de seguridad previa...';s.className='status-msg';
     await createSafetyBackup('before_import');
     s.textContent='importando datos de forma segura...';
@@ -1403,7 +1405,7 @@ async function importJSON(rawInput,statusEl){
       saveCategoryCustomIcons(d.categoryIcons);
     }
     s.textContent=d.transactions.length+' transacciones importadas';s.className='status-msg status-ok';
-    await loadData();
+    await loadData(true);
     return;
   }catch(e){s.textContent='Error: '+e.message;s.className='status-msg status-err';}
 }
@@ -1475,7 +1477,15 @@ function exportXLSX(range){
     vr.getCell(1).style=dataStyle(C.greenLight,C.green,'center',moneyFmt,true);vr.getCell(1).numFmt=moneyFmt;
     vr.getCell(2).style=dataStyle(C.redLight,C.red,'center',moneyFmt,true);vr.getCell(2).numFmt=moneyFmt;
     vr.getCell(3).style=dataStyle(C.blueLight,C.blue,'center',moneyFmtRed,true);vr.getCell(3).numFmt=moneyFmtRed;
-    vr.getCell(3).value={formula:'A'+vr.number+'-B'+vr.number,result:balVal};
+    var mode1Delta=roundMoney((tBalInc-tInc)-(tBalExp-tExp));
+    if(Math.abs(mode1Delta)>0.005){
+      var adjRow=ws0.addRow(['Ajuste Solo balance',mode1Delta,'']);adjRow.height=18;
+      adjRow.getCell(1).style=dataStyle(C.amberLight,C.amber,'left',null,true);
+      adjRow.getCell(2).style=dataStyle(C.amberLight,C.amber,'center',moneyFmtRed,true);adjRow.getCell(2).numFmt=moneyFmtRed;
+      vr.getCell(3).value={formula:'A'+vr.number+'-B'+vr.number+'+B'+adjRow.number,result:balVal};
+    }else{
+      vr.getCell(3).value={formula:'A'+vr.number+'-B'+vr.number,result:balVal};
+    }
     ws0.addRow([]);ws0.addRow([]);
     var br=ws0.addRow(['Gastos por categoría']);br.getCell(1).style=hdrStyle(C.dark,C.white,11,true,'left');ws0.mergeCells(br.number,1,br.number,3);
     var entries=donutEntries(mtx);
@@ -1486,7 +1496,7 @@ function exportXLSX(range){
       r.getCell(1).style=dataStyle(C.white,C.text,'left');
       r.getCell(2).style=dataStyle(C.white,C.text,'right',moneyFmt);r.getCell(2).numFmt=moneyFmt;
       r.getCell(3).style=dataStyle(C.white,C.text2,'right','0%');r.getCell(3).numFmt='0%';
-      r.getCell(3).value={formula:'B'+r.number+'/$B$'+vr.number,result:pctVal};
+      r.getCell(3).value={formula:'IF($B$'+vr.number+'=0,0,B'+r.number+'/$B$'+vr.number+')',result:pctVal};
     });
     try{
       var rawImg=exportDonutDataURL(entries,tExp,260);
@@ -1551,13 +1561,18 @@ function exportXLSX(range){
   totalExp=roundMoney(totalExp);
   totalBalExp=roundMoney(totalBalExp);
   var netBalVal=roundMoney(totalBalInc-totalBalExp);
+  var txMode1Delta=roundMoney((totalBalInc-totalInc)-(totalBalExp-totalExp));
   var rIncRow=ws1.addRow(['','','','','','','','Ingresos totales:',totalInc]);rIncRow.height=20;
   var rExpRow=ws1.addRow(['','','','','','','','Gastos totales:',-totalExp]);rExpRow.height=20;
+  var rAdjRow=null;
+  if(Math.abs(txMode1Delta)>0.005){
+    rAdjRow=ws1.addRow(['','','','','','','','Solo balance:',txMode1Delta]);rAdjRow.height=20;
+  }
   var rBalRow=ws1.addRow(['','','','','','','','Balance neto:',netBalVal]);rBalRow.height=20;
-  rBalRow.getCell(9).value={formula:'I'+rIncRow.number+'+I'+rExpRow.number,result:netBalVal};
-  var totList=[rIncRow,rExpRow,rBalRow];
-  var bgs=[C.greenLight,C.redLight,C.blueLight];
-  var fgs=[C.green,C.red,C.blue];
+  rBalRow.getCell(9).value={formula:'I'+rIncRow.number+'+I'+rExpRow.number+(rAdjRow?'+I'+rAdjRow.number:''),result:netBalVal};
+  var totList=rAdjRow?[rIncRow,rExpRow,rAdjRow,rBalRow]:[rIncRow,rExpRow,rBalRow];
+  var bgs=rAdjRow?[C.greenLight,C.redLight,C.amberLight,C.blueLight]:[C.greenLight,C.redLight,C.blueLight];
+  var fgs=rAdjRow?[C.green,C.red,C.amber,C.blue]:[C.green,C.red,C.blue];
   totList.forEach(function(r,i){
     for(var c=1;c<=7;c++)r.getCell(c).style=dataStyle(bgs[i]);
     r.getCell(8).style=dataStyle(bgs[i],fgs[i],'right',null,true);
@@ -1588,7 +1603,7 @@ function exportXLSX(range){
     for(var m=0;m<12;m++){
       var ym=yr+'-'+pad(m+1);
       var txs=_txByMonthStr[ym]||[];
-      if(!txs.length)return;
+      if(!txs.length)continue;
       var inc=0,exp=0,balInc=0,balExp=0,catExpMap={};
       for(var ti=0;ti<txs.length;ti++){
         var t=txs[ti];

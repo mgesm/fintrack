@@ -92,10 +92,12 @@ function processOfflineQueue(){
         }
         if(res&&res.error){
           var errCode=res.error.code?String(res.error.code):'';
+          var errStatus=res.status||res.error.status||0;
+          var isPermanentErr=errCode&&(errCode.startsWith('23')||errCode==='42501'||errCode==='42703'||errCode==='22P02'||errCode==='P0001'||(errCode.startsWith('PGRST')&&errStatus!==401&&errStatus!==403));
           if(errCode==='23505'){
             processedOps.add(op);console.warn('Operación offline ya procesada remotamente:',op);
-          }else if(errCode&&(errCode.startsWith('23')||errCode==='42501'||errCode==='P0001')){
-            addSyncIssue(op,res.error.message||res.error.details);
+          }else if(isPermanentErr){
+            addSyncIssue(op,res.error.message||res.error.details||errCode);
             processedOps.add(op);
           }else{
             abortedTransient=true;
@@ -111,11 +113,16 @@ function processOfflineQueue(){
           break;
         }
       }
+      var hadNewIssues=getSyncIssues().length>0;
       offlineQueue=offlineQueue.filter(function(op){return !processedOps.has(op);});
       await persistOfflineQueue();
+      updateSyncTrayBadge();
       if(!offlineQueue.length){_queueRetryCount=0;}
       else if(processedOps.size>0&&!abortedTransient){_queueRetryCount=0;}
-      setSync(offlineQueue.length?'err':'ok');
+      setSync((offlineQueue.length||hadNewIssues)?'err':'ok');
+      if(hadNewIssues&&processedOps.size>0&&typeof showUndoToast==='function'){
+        showUndoToast('Hay incidencias de sincronización',openSyncTray,'Revisar');
+      }
     }finally{
       isProcessingOfflineQueue=false;
       offlineQueuePromise=null;
@@ -131,6 +138,19 @@ function processOfflineQueue(){
 }
 
 // ── BANDEJA DE SINCRONIZACIÓN OFFLINE & DEAD-LETTER QUEUE ─────────
+var SYNC_TABLE_LABELS={
+  transactions:'Movimientos',
+  categories:'Categorías',
+  accounts:'Cuentas',
+  budgets:'Presupuestos',
+  patrimony:'Saldo real',
+  investment_operations:'Inversión',
+  recurrence_exclusions:'Recurrencias',
+  transaction_voids:'Anulaciones'
+};
+var SYNC_OP_LABELS={insert:'Crear',update:'Actualizar',delete:'Eliminar'};
+function syncTableLabel(tbl){return SYNC_TABLE_LABELS[tbl]||tbl||'Operación';}
+function syncOpLabel(tp){return SYNC_OP_LABELS[tp]||(tp?tp.toUpperCase():'Acción');}
 function syncIssuesKey(){return 'ft_sync_issues_'+(currentUser?currentUser.id:'anon');}
 function getSyncIssues(){return _syncIssuesCache.slice();}
 function saveSyncIssues(list){
@@ -145,17 +165,27 @@ function addSyncIssue(op, err){
 }
 function clearSyncIssues(){saveSyncIssues([]);updateSyncTrayBadge();}
 function updateSyncTrayBadge(){
-  var count=offlineQueue.length + getSyncIssues().length;
+  var issueCount=getSyncIssues().length;
+  var count=offlineQueue.length+issueCount;
   var badges=document.querySelectorAll('.sync-tray-count-badge');
   badges.forEach(function(b){
-    b.textContent=count>0?count:'';
+    b.textContent=count>0?String(count):'';
     b.style.display=count>0?'inline-flex':'none';
+    if(issueCount>0){
+      b.style.background='var(--red)';
+      b.style.color='#fff';
+    }else{
+      b.style.background='var(--amber)';
+      b.style.color='#1A1814';
+    }
   });
 }
 function openSyncTray(){
+  var lastTrigger=document.activeElement;
   var issues=getSyncIssues();
   var qLen=offlineQueue.length;
   var total=qLen+issues.length;
+  var priv=typeof isPrivacyMode==='function'&&isPrivacyMode();
   var overlay=document.createElement('div');
   overlay.className='critical-confirm-bg';
   overlay.style.zIndex='2100';
@@ -164,38 +194,79 @@ function openSyncTray(){
     itemsHtml='<div style="text-align:center;padding:30px 10px;color:var(--text3);font-size:14px;"><div style="margin-bottom:12px;color:var(--brand-green);"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></div>Todos tus datos están perfectamente sincronizados.</div>';
   } else {
     itemsHtml='<div style="max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;margin:12px 0;">';
-    offlineQueue.forEach(function(op,i){
-      var desc=op.data?(op.data.note||op.data.concept||op.data.name||op.table):op.table;
-      var amt=op.data&&op.data.amount?fmt(op.data.amount):'';
-      itemsHtml+='<div style="background:var(--bg3);border-radius:var(--radius-sm);padding:10px 12px;display:flex;align-items:center;justify-content:space-between;font-size:13px;"><div><strong>'+htmlEscape(op.type.toUpperCase())+' · '+htmlEscape(desc)+'</strong><br><small style="color:var(--text3);">Pendiente de conexión</small></div><div style="color:var(--amber);font-weight:700;">'+amt+'</div></div>';
+    offlineQueue.forEach(function(op){
+      var desc=op.data?(op.data.note||op.data.concept||op.data.name||syncTableLabel(op.table)):syncTableLabel(op.table);
+      var amt=op.data&&op.data.amount!==undefined&&op.data.amount!==null?(priv?'••••••':fmt(op.data.amount)):'';
+      itemsHtml+='<div style="background:var(--bg3);border-radius:var(--radius-sm);padding:10px 12px;display:flex;align-items:center;justify-content:space-between;font-size:13px;gap:10px;"><div><strong>'+htmlEscape(syncOpLabel(op.type))+' · '+htmlEscape(desc)+'</strong><br><small style="color:var(--text3);">Pendiente de conexión · '+htmlEscape(syncTableLabel(op.table))+'</small></div><div style="color:var(--amber);font-weight:700;white-space:nowrap;">'+amt+'</div></div>';
     });
-    issues.forEach(function(iss,i){
-      var desc=iss.op&&iss.op.data?(iss.op.data.note||iss.op.data.concept||iss.op.table):'Operación';
-      itemsHtml+='<div style="background:rgba(255,59,48,0.08);border:1px solid rgba(255,59,48,0.25);border-radius:var(--radius-sm);padding:10px 12px;font-size:13px;"><div style="display:flex;justify-content:space-between;"><strong style="color:var(--red);">Incidencia de sincronización</strong><small style="color:var(--text3);">'+new Date(iss.date).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})+'</small></div><div style="color:var(--text);margin-top:2px;">'+htmlEscape(desc)+'</div><div style="color:var(--red);font-size:11px;margin-top:4px;">'+htmlEscape(iss.error)+'</div></div>';
+    issues.forEach(function(iss){
+      var tblLabel=iss.op?syncTableLabel(iss.op.table):'Operación';
+      var desc=iss.op&&iss.op.data?(iss.op.data.note||iss.op.data.concept||iss.op.data.name||tblLabel):tblLabel;
+      itemsHtml+='<div style="background:rgba(255,59,48,0.08);border:1px solid rgba(255,59,48,0.25);border-radius:var(--radius-sm);padding:10px 12px;font-size:13px;"><div style="display:flex;justify-content:space-between;gap:8px;"><strong style="color:var(--red-text,var(--red));">Incidencia · '+htmlEscape(tblLabel)+'</strong><small style="color:var(--text3);">'+new Date(iss.date).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})+'</small></div><div style="color:var(--text);margin-top:2px;">'+htmlEscape(desc)+'</div><div style="color:var(--red-text,var(--red));font-size:11px;margin-top:4px;">'+htmlEscape(iss.error)+'</div></div>';
     });
     itemsHtml+='</div>';
   }
-  overlay.innerHTML='<div class="critical-confirm-card" role="dialog" aria-modal="true">'
+  overlay.innerHTML='<div class="critical-confirm-card" role="dialog" aria-modal="true" aria-labelledby="syncTrayTitle">'
     +'<div class="critical-confirm-handle"></div>'
     +'<div class="critical-confirm-kicker" style="color:var(--brand-green)">Estado de sincronización</div>'
-    +'<h3 style="font-size:20px;letter-spacing:-.4px;margin:5px 0;">Bandeja de operaciones ('+total+')</h3>'
+    +'<h3 id="syncTrayTitle" style="font-size:20px;letter-spacing:-.4px;margin:5px 0;">Bandeja de operaciones ('+total+')</h3>'
+    +'<div id="syncTrayMsg" class="status-msg" style="min-height:0;margin:0;"></div>'
     +itemsHtml
     +'<div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;">'
-    +(total>0?'<button type="button" id="btnRetrySyncTray" style="background:var(--accent-grad);border:none;color:#fff;border-radius:20px;padding:12px;font:700 14px var(--font);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Reintentar sincronización ahora</button>':'')
-    +(total>0?'<button type="button" id="btnExportSyncRescue" style="background:var(--bg3);border:1px solid var(--card-border);color:var(--text);border-radius:20px;padding:12px;font:700 13px var(--font);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Descargar JSON de rescate</button>':'')
-    +(issues.length>0?'<button type="button" id="btnClearSyncIssues" style="background:rgba(255,59,48,0.12);border:none;color:var(--red);border-radius:20px;padding:11px;font:700 13px var(--font);cursor:pointer;">Limpiar incidencias resueltas</button>':'')
-    +'<button type="button" id="btnCloseSyncTray" style="background:none;border:none;color:var(--text3);padding:10px;font:600 13px var(--font);cursor:pointer;">Cerrar</button>'
+    +(total>0?'<button type="button" id="btnRetrySyncTray" style="background:var(--accent-grad);border:none;color:#fff;border-radius:var(--radius-md);min-height:44px;padding:12px;font:700 14px var(--font);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Reintentar sincronización ahora</button>':'')
+    +(total>0?'<button type="button" id="btnExportSyncRescue" style="background:var(--bg3);border:1px solid var(--card-border);color:var(--text);border-radius:var(--radius-md);min-height:44px;padding:12px;font:700 13px var(--font);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Descargar JSON de rescate</button>':'')
+    +(issues.length>0?'<button type="button" id="btnClearSyncIssues" style="background:rgba(255,59,48,0.12);border:none;color:var(--red-text,var(--red));border-radius:var(--radius-md);min-height:44px;padding:11px;font:700 13px var(--font);cursor:pointer;">Limpiar incidencias resueltas</button>':'')
+    +'<button type="button" id="btnCloseSyncTray" style="background:none;border:none;color:var(--text3);min-height:44px;padding:10px;font:600 13px var(--font);cursor:pointer;">Cerrar</button>'
     +'</div></div>';
   document.body.appendChild(overlay);
   lockBodyScroll();
-  function onSyncKeyDown(e){if(e.key==='Escape'){e.preventDefault();close();}}
+  function onSyncKeyDown(e){
+    if(e.key==='Escape'){e.preventDefault();close();}
+    else if(e.key==='Tab'){
+      var focusable=overlay.querySelectorAll('button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])');
+      if(focusable.length){
+        var first=focusable[0],last=focusable[focusable.length-1];
+        if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+        else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+      }
+    }
+  }
   window.addEventListener('keydown',onSyncKeyDown);
-  function close(){window.removeEventListener('keydown',onSyncKeyDown);overlay.remove();unlockBodyScroll();}
-  var rBtn=overlay.querySelector('#btnRetrySyncTray');if(rBtn)rBtn.onclick=async function(){this.disabled=true;this.textContent='Sincronizando…';await loadData(true);close();showSuccessToast('Sincronización completada');};
+  function close(){
+    window.removeEventListener('keydown',onSyncKeyDown);
+    overlay.remove();
+    unlockBodyScroll();
+    if(lastTrigger&&typeof lastTrigger.focus==='function')try{lastTrigger.focus();}catch(e){}
+  }
+  var rBtn=overlay.querySelector('#btnRetrySyncTray');
+  var trayMsg=overlay.querySelector('#syncTrayMsg');
+  if(rBtn)rBtn.onclick=async function(){
+    if(isOffline||!navigator.onLine){
+      if(trayMsg){trayMsg.textContent='Sin conexión · conéctate para sincronizar.';trayMsg.className='status-msg status-err';}
+      showSuccessToast('Sin conexión · conéctate para sincronizar');
+      return;
+    }
+    var origHtml=this.innerHTML;
+    this.disabled=true;
+    this.textContent='Sincronizando…';
+    if(trayMsg){trayMsg.textContent='';trayMsg.className='status-msg';}
+    var ok=await loadData(true);
+    var remQ=offlineQueue.length,remIss=getSyncIssues().length;
+    if(ok&&remQ===0&&remIss===0){
+      close();
+      showSuccessToast('Sincronización completada');
+    }else{
+      close();
+      openSyncTray();
+      showSuccessToast(ok?'Quedan operaciones o incidencias pendientes':'No se pudo completar la sincronización');
+    }
+  };
   var eBtn=overlay.querySelector('#btnExportSyncRescue');if(eBtn)eBtn.onclick=function(){var rescue={queue:offlineQueue,issues:getSyncIssues(),exported_at:new Date().toISOString()};var blob=new Blob([JSON.stringify(rescue,null,2)],{type:'application/json'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='fintrack_sync_rescue_'+todayStr()+'.json';a.click();setTimeout(function(){URL.revokeObjectURL(a.href);},1000);};
   var cBtn=overlay.querySelector('#btnClearSyncIssues');if(cBtn)cBtn.onclick=function(){clearSyncIssues();close();showSuccessToast('Incidencias limpiadas');};
-  overlay.querySelector('#btnCloseSyncTray').onclick=close;
+  var closeBtn=overlay.querySelector('#btnCloseSyncTray');
+  closeBtn.onclick=close;
   overlay.onclick=function(e){if(e.target===overlay)close();};
+  setTimeout(function(){if(rBtn)rBtn.focus();else if(closeBtn)closeBtn.focus();},50);
 }
 function queueKey(){return 'ft_queue_'+(currentUser?currentUser.id:'anon');}
 function queueOp(op){
@@ -225,6 +296,20 @@ function scheduleRemoteRefresh(){
   clearTimeout(ftRealtimeTimer);ftRealtimeTimer=setTimeout(function(){if(currentUser&&!isOffline&&!offlineQueue.length&&!loadDataInFlight)loadData(true);},500);
 }
 
+function positionAuthTabPill(){
+  var pill=document.getElementById('authTabPill');
+  var tab=document.getElementById(authMode==='register'?'tabRegister':'tabLogin');
+  if(pill&&tab){
+    var parent=tab.parentElement;
+    if(!parent)return;
+    var parentRect=parent.getBoundingClientRect();
+    var tabRect=tab.getBoundingClientRect();
+    if(tabRect.width>0){
+      pill.style.left=(tabRect.left-parentRect.left)+'px';
+      pill.style.width=tabRect.width+'px';
+    }
+  }
+}
 function switchAuthTab(m){
   authMode=m;
   document.getElementById('tabLogin').classList.toggle('active',m==='login');
@@ -232,19 +317,11 @@ function switchAuthTab(m){
   document.getElementById('tabLogin').setAttribute('aria-selected',m==='login'?'true':'false');
   document.getElementById('tabRegister').setAttribute('aria-selected',m==='register'?'true':'false');
   document.getElementById('authSubmitBtn').textContent=m==='login'?'Entrar':'Crear cuenta';
+  var passInp=document.getElementById('authPass');if(passInp)passInp.setAttribute('autocomplete',m==='register'?'new-password':'current-password');
   var p2=document.getElementById('pass2Wrap');if(p2)p2.style.display=m==='register'?'block':'none';
   var fp=document.getElementById('forgotPassWrap');if(fp)fp.style.display=m==='register'?'none':'block';
   document.getElementById('authMsg').textContent='';
-  // Move auth tab pill
-  var pill=document.getElementById('authTabPill');
-  var tab=document.getElementById(m==='login'?'tabLogin':'tabRegister');
-  if(pill&&tab){
-    var parent=tab.parentElement;
-    var parentRect=parent.getBoundingClientRect();
-    var tabRect=tab.getBoundingClientRect();
-    pill.style.left=(tabRect.left-parentRect.left)+'px';
-    pill.style.width=tabRect.width+'px';
-  }
+  positionAuthTabPill();
 }
 function showAuthForm(){document.getElementById('authForm').style.display='block';document.getElementById('magicSent').style.display='none';}
 function loginLockRemaining(){
@@ -307,7 +384,7 @@ function showResetPasswordForm(){
 }
 async function submitNewPassword(){
   var p1=document.getElementById('resetPass1').value,p2=document.getElementById('resetPass2').value,msg=document.getElementById('resetPassMsg');
-  if(!p1||p1.length<6){msg.textContent='mínimo 6 caracteres';msg.className='auth-msg err';return;}
+  if(!p1||p1.length<10){msg.textContent='usa al menos 10 caracteres';msg.className='auth-msg err';return;}
   if(p1!==p2){msg.textContent='las contraseñas no coinciden';msg.className='auth-msg err';return;}
   msg.textContent='...';msg.className='auth-msg';
   var r=await sb.auth.updateUser({password:p1});
@@ -453,21 +530,12 @@ function showApp(){
 function showAuth(){
   document.getElementById('loadingOverlay').classList.add('hidden');
   document.getElementById('authScreen').style.display='flex';
-  ['appHeader','mainChart','bottomNav'].forEach(function(id){document.getElementById(id).style.display='none';});
-  document.getElementById('tabContent').style.display='none';
+  ['appHeader','mainChart','bottomNav','dtLayout'].forEach(function(id){var el=document.getElementById(id);if(el)el.style.display='none';});
+  var tc=document.getElementById('tabContent');if(tc){tc.style.display='none';tc.innerHTML='';}
+  var dtc=document.getElementById('dtTabContent');if(dtc)dtc.innerHTML='';
   document.getElementById('fabBtn').classList.add('fab-hidden');
   // Init auth tab pill position
-  setTimeout(function(){
-    var pill=document.getElementById('authTabPill');
-    var tab=document.getElementById('tabLogin');
-    if(pill&&tab){
-      var parent=tab.parentElement;
-      var parentRect=parent.getBoundingClientRect();
-      var tabRect=tab.getBoundingClientRect();
-      pill.style.left=(tabRect.left-parentRect.left)+'px';
-      pill.style.width=tabRect.width+'px';
-    }
-  },50);
+  setTimeout(positionAuthTabPill,50);
 }
 
 var loadDataInFlight=false,loadDataPromise=null,loadGeneration=0;

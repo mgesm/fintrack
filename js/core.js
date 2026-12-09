@@ -1,6 +1,6 @@
 'use strict';
-var APP_VERSION='2026.11.24.1';
-var APP_PUBLISHED_AT='24/11/2026 16:22 CET';
+var APP_VERSION='2026.12.09.1';
+var APP_PUBLISHED_AT='09/12/2026 10:38 CET';
 var SB_URL='https://sswktibdpxqrumsqsegi.supabase.co';
 var SB_KEY='sb_publishable_A4Lahtw5TjoD3hajMJITfw_o-p2zgH_';
 var sb=window.supabase.createClient(SB_URL,SB_KEY);
@@ -215,10 +215,24 @@ function syncStatusSummary(){
   var last=currentUser?localStorage.getItem('ft_last_sync_'+currentUser.id):null;
   return last?'Sincronizado · '+new Date(last).toLocaleString('es-ES',{dateStyle:'medium',timeStyle:'short'}):'Sincronizado correctamente.';
 }
-function openSettings(){switchTab(5);}
+function openSettings(){
+  if(!IS_DESKTOP&&activeTab===5){
+    var backTab=(typeof window._prevTabBeforeSettings==='number'&&window._prevTabBeforeSettings>=0&&window._prevTabBeforeSettings<5)?window._prevTabBeforeSettings:0;
+    switchTab(backTab);
+    return;
+  }
+  switchTab(5);
+}
 function updatePeriodToolbar(){
   var header=document.getElementById('appHeader');
   if(header)header.classList.toggle('period-hidden',activeTab===3||activeTab===4||activeTab===5);
+  var gear=document.querySelector('.header-gear');
+  if(gear){
+    gear.classList.toggle('active',activeTab===5);
+    gear.setAttribute('aria-pressed',activeTab===5?'true':'false');
+    gear.setAttribute('aria-label',activeTab===5?'Volver de ajustes':'Abrir ajustes');
+    gear.setAttribute('title',activeTab===5?'Volver':'Ajustes');
+  }
 }
 function setAccent(color){
   var el=document.documentElement;
@@ -230,6 +244,7 @@ function setAccent(color){
 function setTheme(mode){
   if(mode==='system'){document.documentElement.removeAttribute('data-theme');localStorage.removeItem('ft_theme');}
   else{document.documentElement.setAttribute('data-theme',mode);localStorage.setItem('ft_theme',mode);}
+  if(typeof syncThemeColorMeta==='function')syncThemeColorMeta(mode);
   if(typeof refreshTab==='function'&&currentUser)refreshTab();
 }
 

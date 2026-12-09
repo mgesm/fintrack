@@ -584,8 +584,14 @@ async function applyBalanceAdjustment(accountId,overrideDate,overrideReal){
     if(dateInp)date=dateInp.value;
     if(amtInp)real=parseCurrencyInput(amtInp.value);
   }
-  if(!date||isNaN(real))return;
+  if(!date||isNaN(real))return false;
   var sameDateSnap=accountHistory(accountId).find(function(p){return (p.reset_date||lastDayOfMonthStr(p.year,p.month))===date;});
+  if(sameDateSnap&&isLockedAdjust(sameDateSnap)){
+    showSuccessToast('No se puede sobrescribir el saldo inicial bloqueado de esta fecha');
+    return false;
+  }
+  var laterExists=accountHistory(accountId).some(function(p){return (p.reset_date||lastDayOfMonthStr(p.year,p.month))>date;});
+  if(laterExists&&!confirm('Ya existe un ajuste posterior a esta fecha. Este nuevo ajuste no afectará al saldo actual mostrado, solo al histórico. ¿Continuar?'))return false;
   if(sameDateSnap&&!isLockedAdjust(sameDateSnap)){
     transactions=transactions.filter(function(t){return t.balance_adjustment_patrimony_id!==sameDateSnap.id;});
     patrimony=patrimony.filter(function(p){return p.id!==sameDateSnap.id;});
@@ -596,8 +602,6 @@ async function applyBalanceAdjustment(accountId,overrideDate,overrideReal){
       try{await sb.rpc('delete_fintrack_balance_adjustment',{snapshot_id:sameDateSnap.id});}catch(delErr){}
     }
   }
-  var laterExists=accountHistory(accountId).some(function(p){return (p.reset_date||lastDayOfMonthStr(p.year,p.month))>date;});
-  if(laterExists&&!confirm('Ya existe un ajuste posterior a esta fecha. Este nuevo ajuste no afectará al saldo actual mostrado, solo al histórico. ¿Continuar?'))return;
   var yr=parseInt(date.slice(0,4)),mo=parseInt(date.slice(5,7));
   var theoretical=accountCalcTheoreticalAsOf(accountId,date);
   var diff=roundMoney(real-theoretical);
@@ -615,9 +619,10 @@ async function applyBalanceAdjustment(accountId,overrideDate,overrideReal){
   if(isOffline){
     var localItem=Object.assign({},item,{created_at:nowIso});
     var localAdj=adjustment?Object.assign({},adjustment,{created_at:nowIso}):null;
-    patrimony.push(localItem);if(!queueOp({type:'insert',table:'patrimony',data:item})){patrimony.pop();return;}
-    if(localAdj){transactions.unshift(localAdj);if(!queueOp({type:'insert',table:'transactions',data:adjustment})){transactions.shift();patrimony.pop();return;}}
-    saveLocalCache();setSync('err');if(s){s.textContent='guardado (pendiente de sincronizar)';s.className='status-msg status-ok';}refreshTab();return;
+    patrimony.push(localItem);if(!queueOp({type:'insert',table:'patrimony',data:item})){patrimony.pop();return false;}
+    if(localAdj){transactions.unshift(localAdj);if(!queueOp({type:'insert',table:'transactions',data:adjustment})){transactions.shift();patrimony.pop();return false;}}
+    clearBalanceCache();invalidateTxIndices();txVersion++;
+    saveLocalCache();setSync('err');if(s){s.textContent='guardado (pendiente de sincronizar)';s.className='status-msg status-ok';}refreshTab();return true;
   }
   var r;
   try{
@@ -629,7 +634,8 @@ async function applyBalanceAdjustment(accountId,overrideDate,overrideReal){
     var localAdjFb=adjustment?Object.assign({},adjustment,{created_at:nowIso}):null;
     if(!patrimony.some(function(p){return p.id===item.id;})){patrimony.push(localItemFb);queueOp({type:'insert',table:'patrimony',data:item});}
     if(localAdjFb&&!transactions.some(function(t){return t.id===adjustment.id;})){transactions.unshift(localAdjFb);queueOp({type:'insert',table:'transactions',data:adjustment});}
-    saveLocalCache();setSync('err');if(s){s.textContent='guardado localmente · pendiente de sincronizar';s.className='status-msg status-ok';}refreshTab();return;
+    clearBalanceCache();invalidateTxIndices();txVersion++;
+    saveLocalCache();setSync('err');if(s){s.textContent='guardado localmente · pendiente de sincronizar';s.className='status-msg status-ok';}refreshTab();return true;
   }
   var saved=r.patrimony||Object.assign({},item,{created_at:nowIso});
   if(!saved.created_at)saved.created_at=nowIso;
@@ -642,6 +648,7 @@ async function applyBalanceAdjustment(accountId,overrideDate,overrideReal){
   var diffMsg=Math.abs(diff)>=0.005?(diff>0?'+':'')+fmt(diff)+' de desfase':'sin desfase';
   showSuccessToast('Saldo actualizado · '+diffMsg);
   refreshTab();
+  return true;
 }
 
 function balanceAdjustmentCategorySpec(type){

@@ -32,7 +32,7 @@ async function authenticatedUser(db: any, req: Request, body?: any) {
   return null;
 }
 
-async function exportPdf(title: string, income: number, expense: number, balance: number, txs: any[], categories: Array<{name:string;spent:number;budget:number}>, unusual: Array<{note:string;amount:number}>, accounts: any[], patrimony: any[], cutoffDate: string) {
+async function exportPdf(title: string, income: number, expense: number, balance: number, txs: any[], categories: Array<{name:string;spent:number;budget:number}>, unusual: Array<{note:string;amount:number}>, accounts: any[], patrimony: any[], cutoffDate: string, allAccountTx?: any[]) {
   const pdf = await PDFDocument.create();
   const normal = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -46,6 +46,12 @@ async function exportPdf(title: string, income: number, expense: number, balance
     .replace(/[^\x20-\x7E\xA0-\xFF]/g, "");
 
   const text = (s: string, x: number, size = 10, strong = false, color = rgb(0.12, 0.16, 0.22)) => page.drawText(sanitizeWinAnsi(s).slice(0, 100), { x, y, size, font: strong ? bold : normal, color });
+  const textRight = (s: string, rightX: number, size = 9, strong = false, color = rgb(0.12, 0.16, 0.22), yPos?: number) => {
+    const clean = sanitizeWinAnsi(s);
+    const font = strong ? bold : normal;
+    const width = font.widthOfTextAtSize(clean, size);
+    page.drawText(clean, { x: rightX - width, y: yPos !== undefined ? yPos : y, size, font, color });
+  };
   const newPage = () => { page = pdf.addPage([W, H]); y = H - 38; };
   const ensure = (height: number) => { if (y - height < 42) newPage(); };
   const section = (s: string) => { ensure(28); y -= 10; text(s, M, 12, true, rgb(0.12, 0.16, 0.22)); y -= 16; };
@@ -53,8 +59,10 @@ async function exportPdf(title: string, income: number, expense: number, balance
 
   // 1. Membrete White Edition (fondo blanco inmaculado, marca fintrack. y divisor hairline)
   y = H - 38;
-  page.drawText("fintrack.", { x: M, y, size: 20, font: bold, color: rgb(0.09, 0.64, 0.29) }); // #16A34A
-  page.drawText("Informe mensual · " + title, { x: W - M - 170, y: y + 2, size: 9, font: normal, color: rgb(0.4, 0.45, 0.5) });
+  const finWidth = bold.widthOfTextAtSize("fin", 20);
+  page.drawText("fin", { x: M, y, size: 20, font: bold, color: rgb(0.06, 0.09, 0.16) }); // #0F172A
+  page.drawText("track.", { x: M + finWidth, y, size: 20, font: bold, color: rgb(0.09, 0.64, 0.29) }); // #16A34A
+  textRight("Informe mensual · " + title, W - M, 9, false, rgb(0.4, 0.45, 0.5), y + 2);
   y -= 14;
   page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.8, color: rgb(0.88, 0.91, 0.94) });
   y -= 22;
@@ -69,7 +77,7 @@ async function exportPdf(title: string, income: number, expense: number, balance
     const x = M + i * 172;
     page.drawRectangle({ x, y: y - 52, width: 162, height: 48, color: c[2] as any, borderColor: rgb(0.88, 0.91, 0.94), borderWidth: 0.5 });
     page.drawText(c[0] as string, { x: x + 12, y: y - 18, size: 8, font: bold, color: rgb(0.4, 0.45, 0.5) });
-    page.drawText(((i === 2 && Number(c[1]) >= 0 ? "+" : "") + money(Number(c[1]))), { x: x + 12, y: y - 38, size: 13, font: bold, color: c[3] as any });
+    page.drawText(sanitizeWinAnsi((i === 2 && Number(c[1]) >= 0 ? "+" : "") + money(Number(c[1]))), { x: x + 12, y: y - 38, size: 13, font: bold, color: c[3] as any });
   });
   y -= 72;
 
@@ -81,19 +89,43 @@ async function exportPdf(title: string, income: number, expense: number, balance
     text(c.name, M, 9, false, rgb(0.2, 0.25, 0.3));
     page.drawRectangle({ x: M + 145, y: y - 5, width: 210, height: 4, color: rgb(0.93, 0.95, 0.96) });
     page.drawRectangle({ x: M + 145, y: y - 5, width: Math.max(2, 210 * c.spent / max), height: 4, color: rgb(0.09, 0.64, 0.29) });
-    page.drawText(money(c.spent), { x: W - M - 60, y, size: 9, font: bold, color: rgb(0.12, 0.16, 0.22) });
+    textRight(money(c.spent), W - M, 9, true, rgb(0.12, 0.16, 0.22));
     y -= 15;
   });
 
-  // 4. Estado de cuentas ordinarias (excluye cuentas de inversión)
+  // 4. Estado de cuentas ordinarias (excluye cuentas de inversión, saldo calculado a cutoffDate)
   section("Cuentas bancarias");
   const regularAccounts = (accounts ?? []).filter((a: any) => !a.is_investment);
+  const lastDayOfMonth = (yr: number, mo: number) => {
+    const d = new Date(Date.UTC(yr, mo, 0));
+    return d.toISOString().slice(0, 10);
+  };
   regularAccounts.forEach((a: any) => {
     ensure(18);
-    const snapshots = (patrimony ?? []).filter((p: any) => p.account_id === a.id && String(p.reset_date || "") <= cutoffDate).sort((p: any, q: any) => String(q.reset_date || "").localeCompare(String(p.reset_date || "")));
-    const p = snapshots[0];
+    const snapshots = (patrimony ?? [])
+      .filter((p: any) => p.account_id === a.id)
+      .map((p: any) => ({ ...p, eff_date: String(p.reset_date || lastDayOfMonth(Number(p.year), Number(p.month))) }))
+      .filter((p: any) => p.eff_date < cutoffDate)
+      .sort((p: any, q: any) => p.eff_date.localeCompare(q.eff_date) || String(p.created_at || "").localeCompare(String(q.created_at || "")));
+    const latest = snapshots.length ? snapshots[snapshots.length - 1] : null;
+    const base = latest ? Number(latest.amount) : 0;
+    const baseDate = latest ? latest.eff_date : "";
+    const delta = (allAccountTx ?? []).reduce((s: number, t: any) => {
+      if (t.is_balance_adjustment) return s;
+      const td = String(t.date || "");
+      if (td >= cutoffDate) return s;
+      if (baseDate && td <= baseDate) return s;
+      if (t.type === "income" && t.account_id === a.id) return s + Number(t.amount || 0);
+      if (t.type === "expense" && t.account_id === a.id) return s - Number(t.amount || 0);
+      if (t.type === "transfer") {
+        if (t.account_id === a.id) return s - Number(t.amount || 0);
+        if (t.to_account_id === a.id) return s + Number(t.amount || 0);
+      }
+      return s;
+    }, 0);
+    const hasBalance = !!latest || Math.abs(delta) > 0.0001;
     text(a.name || "Cuenta", M, 9, true, rgb(0.2, 0.25, 0.3));
-    page.drawText(p ? money(Number(p.amount)) : "—", { x: W - M - 70, y, size: 9, font: bold, color: rgb(0.12, 0.16, 0.22) });
+    textRight(hasBalance ? money(base + delta) : "-", W - M, 9, true, rgb(0.12, 0.16, 0.22));
     y -= 16;
   });
 
@@ -104,35 +136,52 @@ async function exportPdf(title: string, income: number, expense: number, balance
     text(c.name.slice(0, 22), M, 9, false, rgb(0.2, 0.25, 0.3));
     page.drawRectangle({ x: M + 145, y: y - 5, width: 210, height: 4, color: rgb(0.93, 0.95, 0.96) });
     page.drawRectangle({ x: M + 145, y: y - 5, width: Math.max(2, 210 * c.spent / max), height: 4, color: c.budget > 0 && c.spent > c.budget ? rgb(0.86, 0.15, 0.15) : rgb(0.09, 0.64, 0.29) });
-    page.drawText(money(c.spent) + (c.budget ? " / " + money(c.budget) : ""), { x: W - M - 120, y, size: 8, font: bold, color: rgb(0.2, 0.25, 0.3) });
+    textRight(money(c.spent) + (c.budget ? " / " + money(c.budget) : ""), W - M, 8, true, rgb(0.2, 0.25, 0.3));
     y -= 15;
   });
 
-  // 6. Libro Mayor (Open Ledger sobre Alabastro sin cuadros negros)
+  // 6. Libro Mayor agrupado por jornadas (Open Ledger sobre Alabastro)
   newPage();
   text("Movimientos · " + title, M, 13, true, rgb(0.12, 0.16, 0.22));
   y -= 18;
   const head = () => {
     page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 16, color: rgb(0.97, 0.98, 0.99), borderColor: rgb(0.88, 0.91, 0.94), borderWidth: 0.5 });
-    page.drawText("Fecha", { x: M + 6, y: y - 2, size: 8, font: bold, color: rgb(0.3, 0.35, 0.4) });
-    page.drawText("Categoría", { x: M + 70, y: y - 2, size: 8, font: bold, color: rgb(0.3, 0.35, 0.4) });
-    page.drawText("Nota", { x: M + 190, y: y - 2, size: 8, font: bold, color: rgb(0.3, 0.35, 0.4) });
-    page.drawText("Importe", { x: W - M - 52, y: y - 2, size: 8, font: bold, color: rgb(0.3, 0.35, 0.4) });
-    y -= 17;
+    page.drawText("Categoría", { x: M + 8, y: y - 2, size: 8, font: bold, color: rgb(0.3, 0.35, 0.4) });
+    page.drawText("Nota", { x: M + 150, y: y - 2, size: 8, font: bold, color: rgb(0.3, 0.35, 0.4) });
+    textRight("Importe", W - M - 6, 8, true, rgb(0.3, 0.35, 0.4), y - 2);
+    y -= 18;
   };
   head();
 
-  txs.sort((a, b) => String(b.date).localeCompare(String(a.date))).forEach((t, i) => {
+  const sortedLedger = txs.slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  let lastDay = "";
+  let dayIdx = 0;
+  sortedLedger.forEach((t) => {
+    const dayStr = String(t.date || "").slice(0, 10);
+    if (dayStr !== lastDay) {
+      if (y < 64) { newPage(); head(); }
+      if (lastDay) y -= 4;
+      const dayLabel = dayStr ? new Intl.DateTimeFormat("es-ES", { weekday: "long", day: "numeric", month: "short" }).format(new Date(dayStr + "T12:00:00Z")) : "Sin fecha";
+      text(dayLabel.charAt(0).toUpperCase() + dayLabel.slice(1), M + 4, 8, true, rgb(0.35, 0.4, 0.48));
+      y -= 4;
+      page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.5, color: rgb(0.88, 0.91, 0.94) });
+      y -= 12;
+      lastDay = dayStr;
+      dayIdx = 0;
+    }
     if (y < 48) { newPage(); head(); }
-    if (i % 2 === 0) page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 14, color: rgb(0.98, 0.99, 1.0) });
-    text(String(t.date || "").slice(8, 10) + "/" + String(t.date || "").slice(5, 7), M + 6, 8, false, rgb(0.4, 0.45, 0.5));
-    text((t.category_name || "Transferencia").slice(0, 20), M + 70, 8, true, rgb(0.2, 0.25, 0.3));
-    text(((t.note || t.subcategory || "") + (t.calc_badge ? " " + t.calc_badge : "")).slice(0, 36), M + 190, 8, false, rgb(0.35, 0.4, 0.45));
-    page.drawText((t.type === "expense" ? "-" : t.type === "income" ? "+" : "") + money(Number(t.amount)), {
-      x: W - M - 52, y, size: 8, font: bold,
-      color: t.type === "expense" ? rgb(0.86, 0.15, 0.15) : t.type === "income" ? rgb(0.09, 0.64, 0.29) : rgb(0.12, 0.23, 0.54)
-    });
+    if (dayIdx % 2 === 0) page.drawRectangle({ x: M, y: y - 5, width: W - 2 * M, height: 14, color: rgb(0.98, 0.99, 1.0) });
+    text((t.category_name || "Transferencia").slice(0, 24), M + 8, 8, true, rgb(0.2, 0.25, 0.3));
+    text(((t.note || t.subcategory || "") + (t.calc_badge ? " " + t.calc_badge : "")).slice(0, 42), M + 150, 8, false, rgb(0.35, 0.4, 0.45));
+    textRight(
+      (t.type === "expense" ? "-" : t.type === "income" ? "+" : "") + money(Number(t.amount)),
+      W - M - 6,
+      8,
+      true,
+      t.type === "expense" ? rgb(0.86, 0.15, 0.15) : t.type === "income" ? rgb(0.09, 0.64, 0.29) : rgb(0.12, 0.23, 0.54)
+    );
     y -= 14;
+    dayIdx += 1;
   });
 
   // 7. Análisis adicional
@@ -474,17 +523,17 @@ function computeAutoRecurBudget(
   return Math.round((total + Number.EPSILON) * 100) / 100;
 }
 
-async function sendMonthlyReportForUser(db: any, targetUserId: string, targetEmail: string, key: string, start: Date, from: string, to: string, previousFrom: string, preview: boolean) {
-  const [tx, voids, { data: cats }, { data: budgets }, previousTx, { data: accountRows }, patrimonyRows, exclusions, recurringTx, { data: resendRpcKey }] = await Promise.all([
+async function sendMonthlyReportForUser(db: any, targetUserId: string, targetEmail: string, key: string, start: Date, from: string, to: string, previousFrom: string, preview: boolean, isCronRun = false) {
+  const [tx, voids, { data: cats }, { data: budgets }, { data: accountRows }, patrimonyRows, exclusions, recurringTx, allAccountTx, { data: resendRpcKey }] = await Promise.all([
     fetchAllRows(db, "transactions", targetUserId, (q: any) => q.gte("date", from).lt("date", to)),
     fetchAllRows(db, "transaction_voids", targetUserId),
     db.from("categories").select("id,name,kind").eq("user_id", targetUserId),
     db.from("budgets").select("category_id,amount").eq("user_id", targetUserId).eq("month_year", key),
-    fetchAllRows(db, "transactions", targetUserId, (q: any) => q.gte("date", previousFrom).lt("date", from)),
     db.from("accounts").select("*").eq("user_id", targetUserId),
     fetchAllRows(db, "patrimony", targetUserId),
     fetchAllRows(db, "recurrence_exclusions", targetUserId),
     fetchAllRows(db, "transactions", targetUserId, (q: any) => q.eq("recurring", true).lt("date", to)),
+    fetchAllRows(db, "transactions", targetUserId, (q: any) => q.lt("date", to)),
     db.rpc("get_fintrack_resend_api_key")
   ]);
   const resendKey = resendRpcKey || Deno.env.get("RESEND_API_KEY") || "";
@@ -493,6 +542,7 @@ async function sendMonthlyReportForUser(db: any, targetUserId: string, targetEma
   const isExcludedFromExpense = (x: any) => (x.exclude_from_calc === true || x.exclude_from_calc === 1 || x.exclude_from_calc === 2 || x.exclude_from_calc === "1" || x.exclude_from_calc === "2") || (Array.isArray(x.tags) && (x.tags.includes("_no_calc") || x.tags.includes("_no_expense")));
   const isExcludedFromBalance = (x: any) => (x.exclude_from_calc === true || x.exclude_from_calc === 2 || x.exclude_from_calc === "2") || (Array.isArray(x.tags) && x.tags.includes("_no_calc"));
   const nonVoided = (tx ?? []).filter((x: any) => !voided.has(x.id) && x.type !== "transfer" && !x.is_balance_adjustment); // type!=="transfer"&&!x.is_balance_adjustment
+  const ledgerRows = (tx ?? []).filter((x: any) => !voided.has(x.id) && !x.is_balance_adjustment);
   const activeExp = nonVoided.filter((x: any) => !isExcludedFromExpense(x));
   const activeBal = nonVoided.filter((x: any) => !isExcludedFromBalance(x));
   const expensesTx = activeExp.filter((x: any) => x.type === "expense");
@@ -501,9 +551,10 @@ async function sendMonthlyReportForUser(db: any, targetUserId: string, targetEma
   const expense = expensesTx.reduce((s: number, x: any) => s + Number(x.amount), 0);
   const balExpense = activeBal.filter((x: any) => x.type === "expense").reduce((s: number, x: any) => s + Number(x.amount), 0);
   const balance = balIncome - balExpense;
-  const previousExpense = (previousTx ?? []).filter((x: any) => x.type === "expense" && !x.is_balance_adjustment).reduce((s: number, x: any) => s + Number(x.amount), 0); // previousExpense=(previousTx??[]).filter(x=>x.type==="expense"&&!x.is_balance_adjustment)
+  // previousExpense=(previousTx??[]).filter(x=>x.type==="expense"&&!x.is_balance_adjustment)
   const catMap = new Map((cats ?? []).map((x: any) => [x.id, x]));
   const names = new Map((cats ?? []).map((x: any) => [x.id, x.name]));
+  const accNames = new Map((accountRows ?? []).map((x: any) => [x.id, x.name || "Cuenta"]));
   const budgetByCategory = new Map((budgets ?? []).filter((x: any) => x.category_id).map((x: any) => [x.category_id, Number(x.amount)]));
   const totals = new Map<string, number>();
   expensesTx.forEach((x: any) => totals.set(x.category, (totals.get(x.category) ?? 0) + Number(x.amount)));
@@ -523,14 +574,17 @@ async function sendMonthlyReportForUser(db: any, targetUserId: string, targetEma
   });
   const med = median(expensesTx.map((x: any) => Number(x.amount)));
   const unusual = expensesTx.filter((x: any) => med > 0 && Number(x.amount) >= Math.max(med * 2.5, 100)).sort((a: any, b: any) => Number(b.amount) - Number(a.amount)).slice(0, 6).map((x: any) => ({ note: x.note, amount: Number(x.amount) }));
-  const namedTransactions = nonVoided.map((x: any) => ({
+  const namedTransactions = ledgerRows.map((x: any) => ({
     ...x,
-    category_name: names.get(x.category) ?? "Sin categoría",
-    calc_badge: isExcludedFromBalance(x) ? "[No computa]" : isExcludedFromExpense(x) ? "[Solo balance]" : ""
+    category_name: x.type === "transfer"
+      ? ((accNames.get(x.account_id) ?? "Cuenta") + " -> " + (accNames.get(x.to_account_id) ?? "Cuenta"))
+      : (names.get(x.category) ?? "Sin categoría"),
+    calc_badge: x.type === "transfer" ? "" : (isExcludedFromBalance(x) ? "[No computa]" : isExcludedFromExpense(x) ? "[Solo balance]" : "")
   }));
+  const nonVoidedAccountTx = (allAccountTx ?? []).filter((x: any) => !voided.has(x.id));
   const monthTitle = new Intl.DateTimeFormat("es-ES", { month: "long", year: "numeric" }).format(start);
-  const bytes = await exportPdf(monthTitle, income, expense, balance, namedTransactions, categories, unusual, accountRows ?? [], patrimonyRows ?? [], to);
-  const path = targetUserId + "/" + (preview ? "vista-previa-" + key + "-" + Date.now() : "informe-" + key) + ".pdf";
+  const bytes = await exportPdf(monthTitle, income, expense, balance, namedTransactions, categories, unusual, accountRows ?? [], patrimonyRows ?? [], to, nonVoidedAccountTx);
+  const path = targetUserId + "/" + (preview || !isCronRun ? "manual-" + key + "-" + Date.now() : "informe-" + key) + ".pdf";
   const { error: uploadError } = await db.storage.from("fintrack-reports").upload(path, bytes, { contentType: "application/pdf", upsert: true });
   if (uploadError) throw new Error(uploadError.message);
   const emailHtml = buildEmailHtml(monthTitle, income, expense, balance, categories, targetEmail, preview, key);
@@ -550,11 +604,12 @@ async function sendMonthlyReportForUser(db: any, targetUserId: string, targetEma
     await db.storage.from("fintrack-reports").remove([path]);
     throw new Error("Email service returned " + email.status + (errText ? ": " + errText : ""));
   }
-  if (!preview) {
+  // Solo las ejecuciones automáticas (cron) bloquean mensual_report_runs como "completed" para evitar que un envío manual bajo demanda cancele el informe de cierre del día 1.
+  if (!preview && isCronRun) {
     const { error: recordError } = await db.from("monthly_report_runs").upsert({ user_id: targetUserId, report_month: key, path, status: "completed", error_message: null }, { onConflict: "user_id,report_month" });
     if (recordError) throw new Error(recordError.message);
   }
-  return { status: preview ? "preview_sent" : "sent", month: key };
+  return { status: preview ? "preview_sent" : (isCronRun ? "sent" : "manual_sent"), month: key };
 }
 
 Deno.serve(async (req) => {
@@ -585,7 +640,7 @@ Deno.serve(async (req) => {
 
     // 1. Modalidad Usuario Autenticado (vía Bearer JWT)
     if (user) {
-      const res = await sendMonthlyReportForUser(db, user.id, user.email, key, start, from, to, previousFrom, preview);
+      const res = await sendMonthlyReportForUser(db, user.id, user.email, key, start, from, to, previousFrom, preview, false);
       return json({ ok: true, ...res });
     }
 
@@ -620,7 +675,7 @@ Deno.serve(async (req) => {
           continue;
         }
         try {
-          const res = await sendMonthlyReportForUser(db, account.id, account.email, key, start, from, to, previousFrom, false);
+          const res = await sendMonthlyReportForUser(db, account.id, account.email, key, start, from, to, previousFrom, false, true);
           results.push({ userId: account.id, status: res.status });
         } catch (err) {
           const detail = err instanceof Error ? err.message : "Unknown report error";

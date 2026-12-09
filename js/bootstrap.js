@@ -22,12 +22,15 @@ if('serviceWorker' in navigator){
   var _pendingUpdateTimer=null;
   function notifySwUpdateAvailable(worker){
     if(!worker)return;
+    window.__ftPendingSwWorker=worker;
     var activeEdit=document.querySelector('.modal-bg.visible,.asset-sheet,.investment-trade-modal');
     if(activeEdit){
       clearTimeout(_pendingUpdateTimer);
       _pendingUpdateTimer=setTimeout(function(){notifySwUpdateAvailable(worker);},2500);
       return;
     }
+    var swBtn=document.getElementById('settingsSwUpdateBtn');
+    if(swBtn)swBtn.style.display='flex';
     if(typeof showUndoToast==='function'){
       showUndoToast('Nueva versión disponible',function(){
         window.__ftUserRequestedSwUpdate=true;

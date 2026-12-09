@@ -1,11 +1,10 @@
-var CACHE_NAME='fintrack-cache-v210';
+var CACHE_NAME='fintrack-cache-v211';
 var CACHE_PREFIX='fintrack-cache-';
-var CRITICAL_PRECACHE=['./','./index.html','./styles.css','./manifest.json','./supabase-js.min.js','./js/theme-init.js','./js/core.js','./js/accounting.js','./js/recurring.js','./js/sync.js','./js/investments.js','./js/charts.js','./js/export.js','./js/ui.js','./js/bootstrap.js'];
+var CRITICAL_PRECACHE=['./','./index.html','./styles.css','./manifest.json','./supabase-js.min.js','./fonts/outfit-latin-800-normal.woff2','./js/theme-init.js','./js/core.js','./js/accounting.js','./js/recurring.js','./js/sync.js','./js/investments.js','./js/charts.js','./js/export.js','./js/ui.js','./js/bootstrap.js'];
 var OPTIONAL_PRECACHE=['./icon-192.png','./icon-512.png','./fonts/inter-latin-wght-normal.woff2','./vendor/jspdf.umd.min.js','./vendor/exceljs.min.js'];
 var PRECACHE=CRITICAL_PRECACHE.concat(OPTIONAL_PRECACHE);
 
 self.addEventListener('install',function(e){
-  self.skipWaiting();
   e.waitUntil(caches.open(CACHE_NAME).then(function(cache){
     // El app shell completo se descarga con cache:'reload' para evitar arrastrar archivos antiguos de la caché HTTP.
     return Promise.all(CRITICAL_PRECACHE.map(function(u){

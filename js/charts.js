@@ -339,9 +339,9 @@ function renderHeatmap(exps,cfg){
       var ySav=yInc-yBalExp,savRate=yInc>0?Math.round((ySav/yInc)*100):0,privHm=isPrivacyMode();
       b2.innerHTML='<div class="annual-flip-kpi" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:6px 0;">'
         +'<div class="annual-kpi-card"><small>Gastos</small><strong style="color:var(--red);">'+(privHm?'••••••':('−'+fmt(yExp)))+'</strong></div>'
-        +'<div class="annual-kpi-card"><small>Ingresos</small><strong style="color:var(--green);">'+(privHm?'••••••':('+'+fmt(yInc)))+'</strong></div>'
-        +'<div class="annual-kpi-card"><small>Ahorro</small><strong style="color:'+(ySav>=0?'var(--green)':'var(--red)')+';">'+(privHm?'••••••':((ySav>=0?'+':'')+fmt(ySav)))+'</strong></div>'
-        +'<div class="annual-kpi-card"><small>Tasa ahorro</small><strong style="color:var(--brand-green);">'+savRate+' %</strong></div>'
+        +'<div class="annual-kpi-card"><small>Ingresos</small><strong style="color:var(--green-text);">'+(privHm?'••••••':('+'+fmt(yInc)))+'</strong></div>'
+        +'<div class="annual-kpi-card"><small>Ahorro</small><strong style="color:'+(ySav>=0?'var(--green-text)':'var(--red)')+';">'+(privHm?'••••••':((ySav>=0?'+':'−')+fmt(Math.abs(ySav))))+'</strong></div>'
+        +'<div class="annual-kpi-card"><small>Tasa ahorro</small><strong style="color:var(--green-text);">'+savRate+' %</strong></div>'
         +'</div>';
     }
     setFlipHeight(cfg.inner);
@@ -359,13 +359,19 @@ function renderHeatmap(exps,cfg){
   var privHm2=isPrivacyMode();
   var tEl=document.getElementById(cfg.title);if(tEl)tEl.textContent='Gasto diario';
   var toEl=document.getElementById(cfg.tot);if(toEl)toEl.textContent=tot?(privHm2?'total ••••••':'total '+fmtShort(tot)):'';
+  var isDarkUi=document.documentElement.getAttribute('data-theme')==='dark'||(!document.documentElement.getAttribute('data-theme')&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);
   var html='';
   for(var i=0;i<firstDow;i++)html+='<div class="hm-cell empty"></div>';
   for(var d=1;d<=daysInMonth;d++){
     var v=byDay[d]||0;var sel=(hmSelDay===d)?' sel':'';
     if(!v){html+='<div class="hm-cell zero'+sel+'" data-hd="'+d+'"><span class="hmd" style="color:var(--text3)">'+d+'</span></div>';}
-    else{var t=v/max;var a=(0.20+t*0.72).toFixed(2);var dark=t>0.55;
-      html+='<div class="hm-cell'+sel+'" data-hd="'+d+'" style="background:'+accentRgba(a)+';color:'+(dark?'var(--bg)':'var(--text)')+'"><span class="hmd">'+d+'</span><span class="hma">'+(privHm2?'••':Math.round(v))+'</span></div>';}
+    else{
+      var t=v/max;var a=(0.20+t*0.72).toFixed(2);var strong=t>0.55;
+      var bgStr=(!isDarkUi&&strong)?('rgba(30,123,53,'+(0.78+t*0.20).toFixed(2)+')'):accentRgba(a);
+      var fgStr=strong?(isDarkUi?'var(--bg)':'#FFFFFF'):'var(--text)';
+      var valLbl=privHm2?'••':(v<1?'<1':(v>=1000?(v/1000).toFixed(1).replace(/\.0$/,'')+'k':String(Math.round(v))));
+      html+='<div class="hm-cell'+sel+'" data-hd="'+d+'" style="background:'+bgStr+';color:'+fgStr+'"><span class="hmd">'+d+'</span><span class="hma">'+valLbl+'</span></div>';
+    }
   }
   grid.innerHTML=html;
   grid.querySelectorAll('.hm-cell[data-hd]').forEach(function(el){
@@ -411,8 +417,8 @@ function renderLegend(exps){
     return '<div class="leg-item"><span class="leg-dot" style="background:'+e.color+'"></span>'+capEsc(name)+'</div>';
   }).join('');
 }
-document.getElementById('prevMonth').onclick=function(){if(homeAnnualMode){viewYear--;}else if(viewMonth===0){viewMonth=11;viewYear--;}else viewMonth--;activeCatId=null;hmSelDay=null;filterDateFrom='';filterDateTo='';saveUiState();refreshTab();};
-document.getElementById('nextMonth').onclick=function(){if(homeAnnualMode){viewYear++;}else if(viewMonth===11){viewMonth=0;viewYear++;}else viewMonth++;activeCatId=null;hmSelDay=null;filterDateFrom='';filterDateTo='';saveUiState();refreshTab();};
+document.getElementById('prevMonth').onclick=function(){if(typeof prevMonth==='function')prevMonth();};
+document.getElementById('nextMonth').onclick=function(){if(typeof nextMonth==='function')nextMonth();};
 
 // ── NATIVE MINI-CHARTS (no external library) ───────────────────
 function chartCssVar(name,fallback){var v=getComputedStyle(document.documentElement).getPropertyValue(name).trim();return v||fallback;}

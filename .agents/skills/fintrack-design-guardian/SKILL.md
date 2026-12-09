@@ -47,20 +47,26 @@ var(--card-border)   /* Hairline specular perimeter */
 var(--separator)     /* Structured divider */
 var(--separator2)    /* Ultra-subtle 0.5px hairline */
 
-/* Typography */
-var(--text-primary)   /* Primary contrast */
-var(--text-secondary) /* Secondary label/description */
-var(--text-tertiary)  /* Placeholder or subtle caption */
+/* Typography & Semantic Text */
+var(--text)          /* Primary contrast */
+var(--text2)         /* Secondary label/description */
+var(--text3)         /* Muted caption / metadata */
+var(--text4)         /* Placeholder / subtle icon */
+var(--brand-green)   /* Brand & high-contrast green pill background (#248A3D light, #34C759 dark) */
+var(--green-text)    /* WCAG AA green text on light/dark (#1E7B35 light, #34C759 dark) */
+var(--red-text)      /* WCAG AA red error text (#D70015 light, #FF6961 dark) */
 ```
 
 ### 2.2 Squircle Radii Tokens
-All corners must use smooth squircle radii via tokens:
-- `--radius-sm`: `8px` (badges, small tags, sub-pills)
-- `--radius-md`: `12px` (input fields, segmented switches, regular buttons)
-- `--radius-card`: `16px` (main cards, balance cards, metric containers)
-- `--radius-sheet`: `24px` (bottom sheets, modals, elevated surfaces)
+All corners must use smooth squircle radii via tokens defined in `styles.css`:
+- `--radius-xs`: `10px` (small chips, compact icons)
+- `--radius-sm`: `14px` (inputs, compact buttons, secondary cards)
+- `--radius-md`: `16px` (KPI cards, grouped cards, forms)
+- `--radius-lg`: `20px` (hero cards, category cards, modals content)
+- `--radius-xl`: `28px` (bottom sheets, desktop dialogs)
+- `--radius-pill`: `9999px` (capsules, segmented controls, badges)
 
-Avoid arbitrary inline `border-radius: 5px`, `10px`, or `20px`.
+Avoid undefined tokens (such as `--radius-card` or `--card-border-hover`) and arbitrary inline radii.
 
 ---
 

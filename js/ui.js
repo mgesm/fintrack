@@ -62,18 +62,21 @@ function render(){
   }
 }
 
-function quickFilterKpi(type){
-  filterType = (filterType === type) ? 'all' : type;
-  var sel = document.getElementById('filterType');
-  if(sel) sel.value = filterType;
-  document.querySelectorAll('.filter-chip[data-type]').forEach(function(chip){
-    chip.classList.toggle('active', chip.dataset.type === filterType);
+function syncKpiFilterActive(){
+  document.querySelectorAll('.filter-chip[data-action="set-tx-type"]').forEach(function(chip){
+    chip.classList.toggle('active',chip.getAttribute('data-mode')===filterType);
   });
-  if(!IS_DESKTOP && activeTab === 0){
-    switchTab(1);
-  }
-  renderTxList();
-  showSuccessToast(filterType === 'all' ? 'Mostrando todos los movimientos' : ('Filtrado por: ' + (filterType==='income'?'Ingresos':'Gastos')));
+  document.querySelectorAll('.scard.t-inc, .dt-scard.t-inc').forEach(function(card){
+    card.classList.toggle('active-filter',filterType==='income');
+  });
+  document.querySelectorAll('.scard.t-exp, .dt-scard.t-exp').forEach(function(card){
+    card.classList.toggle('active-filter',filterType==='expense');
+  });
+}
+function quickFilterKpi(type){
+  var nextType=(filterType===type)?'all':type;
+  setTxType(nextType);
+  showSuccessToast(filterType==='all'?'Mostrando todos los movimientos':('Filtrado por: '+(filterType==='income'?'Ingresos':'Gastos')));
 }
 function renderBalanceAdjustmentNote(txs,id){
   var el=document.getElementById(id);if(!el)return;
@@ -94,6 +97,12 @@ function renderUncomputedExpensesNote(txs,id){
 function switchTab(i){
   var prev=activeTab;
   hideChartTip();
+  if(i!==4&&document.querySelector('.asset-sheet')&&typeof closeAssetSheet==='function'){
+    closeAssetSheet();
+  }
+  if(!IS_DESKTOP&&i===5&&prev!==5){
+    window._prevTabBeforeSettings=prev;
+  }
   try{
     document.querySelectorAll('.flip-inner.flipped').forEach(function(el){
       el.classList.remove('flipped');
@@ -265,8 +274,20 @@ document.addEventListener('click',function(e){
   else if(action==='send-magic-link')sendMagicLink();
   else if(action==='show-auth-form')showAuthForm();
   else if(action==='submit-new-password')submitNewPassword();
+  else if(action==='toggle-auth-pass'){
+    var targetInp=document.getElementById(id);
+    if(targetInp){
+      var show=targetInp.type==='password';
+      targetInp.type=show?'text':'password';
+      btn.setAttribute('aria-pressed',show?'true':'false');
+      btn.setAttribute('aria-label',show?'Ocultar contraseña':'Mostrar contraseña');
+      btn.innerHTML=getPrivacyEyeSvg(!show,16);
+    }
+  }
   else if(action==='brand-tap')handleBrandTap(e);
   else if(action==='open-month-modal')openMonthModal();
+  else if(action==='close-month-modal')closeMonthModal();
+  else if(action==='close-export-modal')closeExportModal();
   else if(action==='open-settings')openSettings();
   else if(action==='set-home-annual'){if((mode==='annual')!==homeAnnualMode)toggleHomeAnnual();}
   else if(action==='toggle-home-annual')toggleHomeAnnual();
@@ -298,11 +319,12 @@ document.addEventListener('click',function(e){
   else if(action==='select-picker-month')selectPickerMonth(parseInt(id,10));
   else if(action==='close-cat-style-modal')closeCatStyleModal();
   else if(action==='sign-out')signOut();
-  else if(action==='chart-year'){chartYear+=(parseInt(btn.getAttribute('data-delta'),10)||0);switchTab(3);}
+  else if(action==='chart-year'){chartYear+=(parseInt(btn.getAttribute('data-delta'),10)||0);saveUiState();refreshTab();}
   else if(action==='set-annual-view')setAnnualView(mode);
   else if(action==='close-asset-sheet')closeAssetSheet(btn.closest('.asset-sheet'));
   else if(action==='toggle-portfolio-value')togglePortfolioValue();
   else if(action==='open-sync-tray')openSyncTray();
+  else if(action==='apply-sw-update'){if(window.__ftPendingSwWorker){window.__ftUserRequestedSwUpdate=true;window.__ftPendingSwWorker.postMessage({type:'SKIP_WAITING'});}}
   else if(action==='force-sync')forceSync();
   else if(action==='clear-local-cache')clearLocalCacheAndResync();
   else if(action==='set-theme')setTheme(mode);
@@ -491,6 +513,7 @@ function renderTxTab(el){
     +'</div>'
     +'<div id="txListWrap"></div>';
   renderTxList();
+  syncKpiFilterActive();
 }
 function toggleSearchScope(){
   searchScope=searchScope==='all'?'month':'all';
@@ -640,6 +663,7 @@ function setTxType(tp){
     sel.style.cursor=(tp==='transfer'?'not-allowed':'pointer');
     if(tp==='transfer')sel.value='';
   }
+  syncKpiFilterActive();
   updateFilterCount();renderTxList();
 }
 function clearDateRange(){
@@ -686,7 +710,7 @@ function buildTxItem(t){
       +'<div class="tx-right"><span class="tx-amount" style="color:var(--blue)">'+traAmtStr+'</span>'+rec
       +delBtn+'</div></div></div>';
   }
-  var c=txDisplayCategory(t);var sign=t.is_balance_adjustment?(t.type==='expense'?'−':'+'):(t.type==='expense'?'−':'+');var col=t.type==='expense'?'var(--red)':'var(--green)';
+  var c=txDisplayCategory(t);var sign=t.is_balance_adjustment?(t.type==='expense'?'−':'+'):(t.type==='expense'?'−':'+');var col=t.type==='expense'?'var(--red)':'var(--green-text)';
   var sub=t.subcategory?'<span class="tx-subcat">'+capitalize(htmlEscape(t.subcategory))+'</span>':'';
   var txMode=getEffectiveTxCalcMode(t);
   var noCalcBadge='';
@@ -953,7 +977,7 @@ function renderCatTab(el,prefix){
         +'<div class="cat-row"><div class="cat-row-top">'
         +'<div class="cat-icon-badge" style="width:34px;height:34px;background:'+ac.color+'22;border-radius:10px;">'+catIconSvg(ac,16)+'</div>'
         +'<span style="flex:1;font-size:14px;font-weight:600;color:var(--text2)">'+capEsc(ac.name)+'</span>'
-        +'<button class="arch-btn-sm" data-action="archive-cat" data-id="'+ac.id+'" title="Restaurar" style="color:var(--accent);display:inline-flex;align-items:center;justify-content:center;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>'
+        +'<button class="arch-btn-sm" data-action="archive-cat" data-id="'+ac.id+'" title="Restaurar" aria-label="Restaurar categoría" style="color:var(--green-text);display:inline-flex;align-items:center;justify-content:center;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>'
         +'<button class="del-btn-sm" data-action="del-cat" data-id="'+ac.id+'" aria-label="Eliminar categoría" style="display:inline-flex;align-items:center;justify-content:center;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>'
         +'</div></div></div>';
     });
@@ -1061,7 +1085,7 @@ function renderPatTab(el){
       var invPos=investmentPositionsAsOf(a.id);
       var invCost=roundMoney(invPos.reduce(function(s,p){return s+p.cost;},0));
       var invRealized=investmentRealizedGain(a.id);
-      var realCol=invRealized>=0?'var(--green)':'var(--red)';
+      var realCol=invRealized>=0?'var(--green-text)':'var(--red)';
       var realStr=hideAcc?'••••••':((invRealized>=0?'+':'−')+fmt(Math.abs(invRealized)));
       invSubtitleHtml='<div class="pat-acc-calc" style="padding-top:2px;font-size:11.5px;color:var(--text3);">Coste en cartera: '+(hideAcc?'••••••':fmt(invCost))+' · Plusvalía realizada: <span style="color:'+realCol+';font-weight:600;">'+realStr+'</span></div>';
     }
@@ -1078,7 +1102,7 @@ function renderPatTab(el){
       +'<div style="font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;margin-bottom:6px">Color de la cuenta</div>'
       +'<div class="cat-color-palette">'
       +PALETTE.map(function(pc){
-        return '<div class="cat-color-swatch'+(pc.toLowerCase()===String(a.color).toLowerCase()?' active':'')+'" style="background:'+pc+';color:'+pc+'" data-action="set-acc-color" data-id="'+a.id+'" data-sub="'+pc+'"></div>';
+        return '<button type="button" class="cat-color-swatch'+(pc.toLowerCase()===String(a.color).toLowerCase()?' active':'')+'" style="background:'+pc+';color:'+pc+'" data-action="set-acc-color" data-id="'+a.id+'" data-sub="'+pc+'" aria-label="Color '+pc+'"></button>';
       }).join('')
       +'</div></div>'
       +'<div class="pat-acc-calc">'+resetHtml+'</div>'
@@ -1194,8 +1218,8 @@ async function saveAdjustModal(){
   var btn=document.getElementById('adjustSaveBtn');
   if(btn)btn.disabled=true;
   try{
-    await applyBalanceAdjustment(_activeAdjustAccId,date,real);
-    closeAdjustModal();
+    var ok=await applyBalanceAdjustment(_activeAdjustAccId,date,real);
+    if(ok)closeAdjustModal();
   }finally{
     if(btn)btn.disabled=false;
   }
@@ -1510,10 +1534,10 @@ function renderAnnualTab(el){
       var daysInPastMonths=pastMonthsWithData.reduce(function(s,i){return s+new Date(chartYear,i+1,0).getDate();},0);
       var avgDailyTotal=daysInPastMonths>0?sumExpPast/daysInPastMonths:null;
       minExpHtml='<div class="stat-card"><div class="stat-label">Mes menos gastado</div><div class="stat-val" style="color:var(--red)">'+fmtPrivacy(expData[minExpIdx])+'</div><div class="stat-sub">'+capitalize(MONTHS[minExpIdx])+'</div></div>';
-      maxSavHtml='<div class="stat-card"><div class="stat-label">Mes con más ahorro</div><div class="stat-val" style="color:'+(savData[maxSavIdx]>=0?'var(--green)':'var(--red)')+'">'+(isPrivacyMode()?'••••••':((savData[maxSavIdx]>=0?'+':'−')+fmt(Math.abs(savData[maxSavIdx]))))+'</div><div class="stat-sub">'+capitalize(MONTHS[maxSavIdx])+'</div></div>';
+      maxSavHtml='<div class="stat-card"><div class="stat-label">Mes con más ahorro</div><div class="stat-val" style="color:'+(savData[maxSavIdx]>=0?'var(--green-text)':'var(--red)')+'">'+(isPrivacyMode()?'••••••':((savData[maxSavIdx]>=0?'+':'−')+fmt(Math.abs(savData[maxSavIdx]))))+'</div><div class="stat-sub">'+capitalize(MONTHS[maxSavIdx])+'</div></div>';
       avgExpHtml='<div class="stat-card"><div class="stat-label">Gasto medio mensual</div><div class="stat-val">'+fmtPrivacy(avgExpPast)+'</div><div class="stat-sub">'+pastMonthsLabel+'</div></div>';
       avgDailyTotalHtml=(avgDailyTotal!=null?'<div class="stat-card"><div class="stat-label">Gasto diario medio</div><div class="stat-val">'+fmtPrivacy(avgDailyTotal)+'</div><div class="stat-sub">'+pastMonthsLabel+'</div></div>':'');
-      savRateHtml=(savRate!=null?'<div class="stat-card wide"><div><div class="stat-label">Tasa de ahorro media</div><div class="stat-sub">(ingresos − gastos) / ingresos</div></div><div class="stat-val" style="color:'+(savRate>=0?'var(--green)':'var(--red)')+'">'+savRate.toFixed(1).replace('.',',')+'% ('+(isPrivacyMode()?'••••••':((avgSavPast>=0?'+':'−')+fmt(Math.abs(avgSavPast))))+')</div></div>':'');
+      savRateHtml=(savRate!=null?'<div class="stat-card wide"><div><div class="stat-label">Tasa de ahorro media</div><div class="stat-sub">(ingresos − gastos) / ingresos</div></div><div class="stat-val" style="color:'+(savRate>=0?'var(--green-text)':'var(--red)')+'">'+savRate.toFixed(1).replace('.',',')+'% ('+(isPrivacyMode()?'••••••':((avgSavPast>=0?'+':'−')+fmt(Math.abs(avgSavPast))))+')</div></div>':'');
     }
     var curMonthDailyHtml='';
     if(chartYear===realY){
@@ -1533,7 +1557,7 @@ function renderAnnualTab(el){
       +'<div class="stat-card"><div class="stat-label">Mes más gastado</div><div class="stat-val" style="color:var(--red)">'+fmtPrivacy(expData[maxExpIdx])+'</div><div class="stat-sub">'+capitalize(MONTHS[maxExpIdx])+'</div></div>'
       +minExpHtml
       +maxSavHtml
-      +'<div class="stat-card"><div class="stat-label">Mes con más ingresos</div><div class="stat-val" style="color:var(--green)">'+fmtPrivacy(incData[maxIncIdx])+'</div><div class="stat-sub">'+capitalize(MONTHS[maxIncIdx])+'</div></div>'
+      +'<div class="stat-card"><div class="stat-label">Mes con más ingresos</div><div class="stat-val" style="color:var(--green-text)">'+fmtPrivacy(incData[maxIncIdx])+'</div><div class="stat-sub">'+capitalize(MONTHS[maxIncIdx])+'</div></div>'
       +savRateHtml
       +'</div>';
   }
@@ -1550,8 +1574,8 @@ function renderAnnualTab(el){
     +'</div>'
     +'<div id="annualSecCharts" style="display:'+(annualSubView==='charts'?'block':'none')+'">'
     +'<div class="compare-grid">'
-    +'<div class="compare-card"><div class="compare-label">Gastos</div><div class="compare-val" style="color:var(--red)">'+fmtPrivacy(curExp)+'</div><div class="compare-diff" style="color:'+(expDiff>0?'var(--red)':'var(--green)')+'">'+(expDiff>0?upArrowSvg:downArrowSvg)+fmtPrivacy(Math.abs(expDiff))+' · vs '+prevExpCutoff+' '+MONTHS_S[prevM]+'</div></div>'
-    +'<div class="compare-card"><div class="compare-label">Ingresos</div><div class="compare-val" style="color:var(--green)">'+fmtPrivacy(curInc)+'</div><div class="compare-diff" style="color:'+(incDiff>=0?'var(--green)':'var(--red)')+'">'+(incDiff>=0?upArrowSvg:downArrowSvg)+fmtPrivacy(Math.abs(incDiff))+' · vs '+MONTHS_S[prevM]+'</div></div>'
+    +'<div class="compare-card"><div class="compare-label">Gastos</div><div class="compare-val" style="color:var(--red)">'+fmtPrivacy(curExp)+'</div><div class="compare-diff" style="color:'+(expDiff>0?'var(--red)':'var(--green-text)')+'">'+(expDiff>0?upArrowSvg:downArrowSvg)+fmtPrivacy(Math.abs(expDiff))+' · vs '+prevExpCutoff+' '+MONTHS_S[prevM]+'</div></div>'
+    +'<div class="compare-card"><div class="compare-label">Ingresos</div><div class="compare-val" style="color:var(--green-text)">'+fmtPrivacy(curInc)+'</div><div class="compare-diff" style="color:'+(incDiff>=0?'var(--green-text)':'var(--red)')+'">'+(incDiff>=0?upArrowSvg:downArrowSvg)+fmtPrivacy(Math.abs(incDiff))+' · vs '+MONTHS_S[prevM]+'</div></div>'
     +'</div>'
     +'<div class="chart-card"><div class="chart-card-title">Ingresos vs gastos mensuales</div><canvas id="barChartCanvas"></canvas><div class="chart-legend">'+legItem('#34C759','Ingresos')+legItem('#FF3B30','Gastos')+legItem('#FF9500','Ahorro')+'</div></div>'
     +'<div class="chart-card"><div class="chart-card-title">Evolución del patrimonio</div><canvas id="lineChartCanvas"></canvas><div class="chart-legend">'+lineLegend+'</div></div>'
@@ -1649,7 +1673,8 @@ function renderSettingsTab(el){
   var themeOpts=[{v:'system',label:'Sistema'},{v:'light',label:'Claro'},{v:'dark',label:'Oscuro'}];
 
   el.innerHTML='<div class="settings-wrap" style="display:flex;flex-direction:column;gap:20px">'
-    +'<div class="settings-section"><div class="settings-title">Versión y sincronización</div><div class="settings-info">fintrack <strong>'+APP_VERSION+'</strong><br><span style="font-size:12px;color:var(--text3)">Último commit: <span id="appPublishedAt">consultando…</span></span></div><div style="display:flex;flex-direction:column;gap:8px"><button class="settings-btn" data-action="open-sync-tray" style="border-radius:20px;display:flex;align-items:center;justify-content:space-between;"><span style="display:inline-flex;align-items:center;gap:8px;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><path d="M10.71 5.05A16 16 0 0 1 22.58 9"/><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>Bandeja de sincronización offline</span><span class="sync-tray-count-badge" style="display:none;background:var(--amber);color:#000;border-radius:20px;padding:2px 8px;font-size:11px;font-weight:700;"></span><span class="btn-arrow"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span></button><button class="settings-btn" data-action="force-sync" style="display:flex;align-items:center;gap:8px;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Sincronizar ahora</button><button class="settings-btn" data-action="clear-local-cache" style="display:flex;align-items:center;gap:8px;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>Limpiar caché local y resincronizar</button></div><div class="status-msg" id="syncStatusMsg"></div></div>'
+    +(!IS_DESKTOP?'<div class="settings-mobile-head"><h1 class="settings-mobile-title">Ajustes</h1><button type="button" class="settings-mobile-back" data-action="open-settings">Volver</button></div>':'')
+    +'<div class="settings-section"><div class="settings-title">Versión y sincronización</div><div class="settings-info">fintrack <strong>'+APP_VERSION+'</strong><br><span style="font-size:12px;color:var(--text3)">Último commit: <span id="appPublishedAt">consultando…</span></span></div><button type="button" class="settings-btn" id="settingsSwUpdateBtn" data-action="apply-sw-update" style="display:'+(window.__ftPendingSwWorker?'flex':'none')+';align-items:center;justify-content:space-between;color:var(--brand-green);font-weight:700;"><span style="display:inline-flex;align-items:center;gap:8px;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Nueva versión disponible · Actualizar</span><span class="btn-arrow"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span></button><button class="settings-btn" data-action="open-sync-tray" style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span style="display:inline-flex;align-items:center;gap:8px;min-width:0;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"/><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"/><path d="M10.71 5.05A16 16 0 0 1 22.58 9"/><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>Bandeja de sincronización offline</span><span style="display:inline-flex;align-items:center;gap:8px;margin-left:auto;flex-shrink:0;"><span class="sync-tray-count-badge" style="display:none;background:var(--amber);color:#1A1814;border-radius:20px;padding:2px 8px;font-size:11px;font-weight:700;"></span><span class="btn-arrow"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span></span></button><button class="settings-btn" data-action="force-sync" style="display:flex;align-items:center;gap:8px;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Sincronizar ahora</button><button class="settings-btn" data-action="clear-local-cache" style="display:flex;align-items:center;gap:8px;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>Limpiar caché local y resincronizar</button><div class="status-msg" id="syncStatusMsg"></div></div>'
     +'<div class="settings-section"><div class="settings-title">Apariencia</div><div class="theme-switch-row">'
     +themeOpts.map(function(o){return '<button class="theme-switch-btn'+(curTheme===o.v?' active':'')+'" data-action="set-theme" data-mode="'+o.v+'">'+o.label+'</button>';}).join('')
     +'</div></div>'
@@ -1659,6 +1684,7 @@ function renderSettingsTab(el){
     +'<div class="settings-section"><div class="settings-title">Zona de peligro</div><button class="settings-btn danger" data-action="clear-txs" style="display:flex;align-items:center;gap:8px;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>Borrar todas las transacciones</button></div>'
     +'<div style="text-align:center;padding:16px 0;font-size:11px;font-family:var(--mono);color:var(--text3)">fintrack · '+email+'</div>'
     +'</div>';
+  if(typeof updateSyncTrayBadge==='function')updateSyncTrayBadge();
   setTimeout(function(){loadLatestCommitTime();loadCloudBackupStatus();},0);
 }
 async function sendMonthlyReportEmail(monthStr){
@@ -1714,7 +1740,7 @@ async function loadCloudBackupStatus(){
     var latest=r.data&&r.data.latest;
     if(latest&&latest.status==='completed'&&latest.created_at){
       var days=Math.floor((Date.now()-new Date(latest.created_at).getTime())/(1000*60*60*24));
-      el.innerHTML='<span style="color:var(--green);display:inline-flex;align-items:center;gap:4px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Copia en la nube:</span> '+new Date(latest.created_at).toLocaleDateString('es-ES')+' '+(days===0?'(hoy)':days===1?'(ayer)':'(hace '+days+' días)');
+      el.innerHTML='<span style="color:var(--green-text);display:inline-flex;align-items:center;gap:4px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Copia en la nube:</span> '+new Date(latest.created_at).toLocaleDateString('es-ES')+' '+(days===0?'(hoy)':days===1?'(ayer)':'(hace '+days+' días)');
     } else if(latest&&latest.status==='failed'){
       el.innerHTML='<span style="color:var(--red);display:inline-flex;align-items:center;gap:4px;"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>Último intento en la nube falló</span> ('+new Date(latest.created_at).toLocaleDateString('es-ES')+')';
     } else {
@@ -1742,9 +1768,20 @@ function confirmCriticalAction(options){
       if(lastTrigger&&typeof lastTrigger.focus==='function')try{lastTrigger.focus();}catch(e){}
       resolve(value);
     }
-    function onKeyDown(e){if(e.key==='Escape'){e.preventDefault();close(false);}}
+    function onKeyDown(e){
+      if(e.key==='Escape'){e.preventDefault();close(false);}
+      else if(e.key==='Tab'){
+        var focusable=root.querySelectorAll('button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])');
+        if(focusable.length){
+          var first=focusable[0],last=focusable[focusable.length-1];
+          if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+          else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+        }
+      }
+    }
     window.addEventListener('keydown',onKeyDown);
     input.oninput=function(){approve.disabled=input.value.trim().toUpperCase()!==options.phrase;};
+    input.addEventListener('keydown',function(e){if(e.key==='Enter'&&!approve.disabled){e.preventDefault();close(true);}});
     root.querySelector('.critical-confirm-cancel').onclick=function(){close(false);};
     approve.onclick=function(){close(true);};
     root.onclick=function(event){if(event.target===root)close(false);};
@@ -1752,7 +1789,23 @@ function confirmCriticalAction(options){
   });
 }
 async function createSafetyBackup(reason){var result=await sb.functions.invoke('automatic-backup',{body:{reason:reason||'manual'}});if(result.error||!result.data||!result.data.ok)throw new Error((result.data&&result.data.error)||result.error&&result.error.message||'No se pudo crear la copia previa');return result.data.backup;}
-async function restoreLatestBackup(){setSync('syncing');var preview=await sb.functions.invoke('restore-backup',{body:{action:'preview'}});if(preview.error||!preview.data||!preview.data.ok){alert((preview.data&&preview.data.error)||preview.error&&preview.error.message||'No se pudo preparar la vista previa');setSync('err');return;}setSync('ok');var p=preview.data.preview,accepted=await confirmCriticalAction({title:'Restaurar última copia',description:'Se sustituirán los datos actuales por la copia del '+new Date(p.created_at).toLocaleString('es-ES')+'. Antes se guardará automáticamente una copia de tu estado actual.',counts:p.counts,phrase:'RESTAURAR',approveLabel:'Restaurar copia'});if(!accepted)return;setSync('syncing');var r=await sb.functions.invoke('restore-backup',{body:{action:'restore'}});if(r.error||!r.data||!r.data.ok){alert((r.data&&r.data.error)||r.error&&r.error.message||'No se pudo restaurar la copia');setSync('err');return;}await loadData();showSuccessToast('Copia restaurada correctamente');}
+async function restoreLatestBackup(){
+  if(isOffline||!navigator.onLine){showSuccessToast('Sin conexión · conéctate para restaurar una copia');return;}
+  setSync('syncing');
+  var preview=await sb.functions.invoke('restore-backup',{body:{action:'preview'}});
+  if(preview.error||!preview.data||!preview.data.ok){alert((preview.data&&preview.data.error)||preview.error&&preview.error.message||'No se pudo preparar la vista previa');setSync('err');return;}
+  setSync('ok');
+  var p=preview.data.preview;
+  var pendingNote=offlineQueue.length?(' Tienes '+offlineQueue.length+' cambios offline pendientes que se descartarán al restaurar.'):'';
+  var accepted=await confirmCriticalAction({title:'Restaurar última copia',description:'Se sustituirán los datos actuales por la copia del '+new Date(p.created_at).toLocaleString('es-ES')+'. Antes se guardará automáticamente una copia de tu estado actual.'+pendingNote,counts:p.counts,phrase:'RESTAURAR',approveLabel:'Restaurar copia'});
+  if(!accepted)return;
+  if(offlineQueue.length){offlineQueue=[];await persistOfflineQueue();updateSyncTrayBadge();}
+  setSync('syncing');
+  var r=await sb.functions.invoke('restore-backup',{body:{action:'restore'}});
+  if(r.error||!r.data||!r.data.ok){alert((r.data&&r.data.error)||r.error&&r.error.message||'No se pudo restaurar la copia');setSync('err');return;}
+  await loadData(true);
+  showSuccessToast('Copia restaurada correctamente');
+}
 // TX MODAL - CÁLCULO TRI-ESTADO
 var txCalcMode=0; // 0: Computar todo, 1: Solo balance, 2: No computa
 function updateTxCalcPill(mode){
@@ -2056,26 +2109,46 @@ function populateAccounts(){
 function toggleRecurring(){isRecurring=!isRecurring;document.getElementById('recurringSwitch').classList.toggle('on',isRecurring);document.getElementById('recurringOptions').style.display=isRecurring?'block':'none';}
 function showRecurEditDialog(){
   return new Promise(function(resolve){
+    var lastTrigger=document.activeElement;
     var overlay=document.createElement('div');
     overlay.className='critical-confirm-bg';
     overlay.style.zIndex='2000';
-    overlay.innerHTML='<div class="critical-confirm-card" role="dialog" aria-modal="true">'
+    overlay.innerHTML='<div class="critical-confirm-card" role="dialog" aria-modal="true" aria-labelledby="recurEditDialogTitle">'
       +'<div class="critical-confirm-handle"></div>'
       +'<div class="critical-confirm-kicker" style="color:var(--brand-green)">Serie periódica</div>'
-      +'<h3 style="font-size:20px;letter-spacing:-.4px;margin:6px 0 8px;">¿Cómo aplicar los cambios?</h3>'
+      +'<h3 id="recurEditDialogTitle" style="font-size:20px;letter-spacing:-.4px;margin:6px 0 8px;">¿Cómo aplicar los cambios?</h3>'
       +'<p style="font-size:14px;color:var(--text2);margin-bottom:18px;line-height:1.4;">Puedes actualizar solo esta cuota o propagar los cambios a todas las futuras de la serie.</p>'
       +'<div style="display:flex;flex-direction:column;gap:8px;">'
-      +'<button type="button" id="btnRecurFuture" style="background:var(--accent-grad);border:none;color:#fff;border-radius:20px;padding:13px;font:700 14px var(--font);cursor:pointer;">Esta y todas las futuras</button>'
-      +'<button type="button" id="btnRecurSingle" style="background:var(--bg3);border:1px solid var(--card-border);color:var(--text);border-radius:20px;padding:13px;font:700 14px var(--font);cursor:pointer;">Solo esta transacción</button>'
-      +'<button type="button" id="btnRecurCancel" style="background:none;border:none;color:var(--text3);padding:10px;font:600 13px var(--font);cursor:pointer;">Cancelar y volver</button>'
+      +'<button type="button" id="btnRecurFuture" style="background:var(--accent-grad);border:none;color:#fff;border-radius:var(--radius-md);min-height:44px;padding:13px;font:700 14px var(--font);cursor:pointer;">Esta y todas las futuras</button>'
+      +'<button type="button" id="btnRecurSingle" style="background:var(--bg3);border:1px solid var(--card-border);color:var(--text);border-radius:var(--radius-md);min-height:44px;padding:13px;font:700 14px var(--font);cursor:pointer;">Solo esta transacción</button>'
+      +'<button type="button" id="btnRecurCancel" style="background:none;border:none;color:var(--text3);min-height:44px;padding:10px;font:600 13px var(--font);cursor:pointer;">Cancelar y volver</button>'
       +'</div></div>';
     document.body.appendChild(overlay);
     lockBodyScroll();
-    function finish(choice){overlay.remove();unlockBodyScroll();resolve(choice);}
+    function onKeyDown(e){
+      if(e.key==='Escape'){e.preventDefault();finish('cancel');}
+      else if(e.key==='Tab'){
+        var focusable=overlay.querySelectorAll('button:not([disabled])');
+        if(focusable.length){
+          var first=focusable[0],last=focusable[focusable.length-1];
+          if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+          else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+        }
+      }
+    }
+    window.addEventListener('keydown',onKeyDown);
+    function finish(choice){
+      window.removeEventListener('keydown',onKeyDown);
+      overlay.remove();
+      unlockBodyScroll();
+      if(lastTrigger&&typeof lastTrigger.focus==='function')try{lastTrigger.focus();}catch(e){}
+      resolve(choice);
+    }
     overlay.querySelector('#btnRecurFuture').onclick=function(){finish('future');};
     overlay.querySelector('#btnRecurSingle').onclick=function(){finish('single');};
     overlay.querySelector('#btnRecurCancel').onclick=function(){finish('cancel');};
     overlay.onclick=function(e){if(e.target===overlay)finish('cancel');};
+    setTimeout(function(){var f=overlay.querySelector('#btnRecurFuture');if(f)f.focus();},50);
   });
 }
 async function syncRecurSeries(seriesId,editedId,fromDate,fields){
@@ -2522,7 +2595,7 @@ function renderCatStyleModalContent(){
   var cg=document.getElementById('catStyleColorsGrid');
   if(cg){
     cg.innerHTML=PALETTE.map(function(pc){
-      return '<div class="cat-color-swatch'+(pc.toLowerCase()===String(cat.color).toLowerCase()?' active':'')+'" style="background:'+pc+';color:'+pc+'" data-action="set-cat-color" data-id="'+cat.id+'" data-sub="'+pc+'"></div>';
+      return '<button type="button" class="cat-color-swatch'+(pc.toLowerCase()===String(cat.color).toLowerCase()?' active':'')+'" style="background:'+pc+';color:'+pc+'" data-action="set-cat-color" data-id="'+cat.id+'" data-sub="'+pc+'" aria-label="Color '+pc+'"></button>';
     }).join('');
   }
 }
@@ -2606,6 +2679,12 @@ function promptRenameCat(id){
 
 
 function applyLayout(){
+  var savedAssetState=null;
+  if(document.querySelector('.asset-sheet')&&typeof closeAssetSheet==='function'){
+    savedAssetState=assetDetailState;
+    closeAssetSheet();
+    if(activeTab===4)assetDetailState=savedAssetState;
+  }
   if(IS_DESKTOP){
     // Vaciar el contenido de la vista móvil que se abandona para no dejar
     // ids duplicados (canvas/toggles) en el DOM al cambiar de layout.
@@ -2642,16 +2721,18 @@ function dtRender(){
   updatePrivacyIcons();
   // Month labels in sidebar
   var showPeriodControls=activeTab!==3&&activeTab!==4&&activeTab!==5;
+  var showAnnualToggle=activeTab===0||activeTab===1;
   var dtMonthNav=document.querySelector('.dt-month-nav');if(dtMonthNav)dtMonthNav.style.display=showPeriodControls?'flex':'none';
   var ml=document.getElementById('dtMonthLabel');if(ml)ml.textContent=homeAnnualMode?(''+viewYear):(capitalize(MONTHS[viewMonth])+' '+viewYear);
-  var dhab=document.getElementById('dtHomeAnnualBtn');if(dhab){dhab.style.display=showPeriodControls?'flex':'none';dhab.classList.toggle('active',homeAnnualMode);}
+  var mlShort=document.getElementById('dtMonthShortBtn');if(mlShort)mlShort.textContent=homeAnnualMode?String(viewYear):MONTHS_S[viewMonth];
+  var dhab=document.getElementById('dtHomeAnnualBtn');if(dhab){dhab.style.display=showAnnualToggle?'flex':'none';dhab.classList.toggle('active',homeAnnualMode);}
   // Nav active state
   document.querySelectorAll('.dt-nav-item').forEach(function(btn){
     btn.classList.toggle('active',parseInt(btn.getAttribute('data-tab'))===activeTab);
   });
   var sBtn=document.querySelector('.dt-sidebar-btn');if(sBtn)sBtn.classList.toggle('active',activeTab===5);
   // Page title
-  var titles=['Inicio','Categorías','Cuentas','Análisis','Inversiones','Ajustes'];
+  var titles=['Inicio','Categorías','Cuentas','Análisis','Inversión','Ajustes'];
   var pt=document.getElementById('dtPageTitle');if(pt)pt.textContent=titles[activeTab]||'';
   // User info
   if(currentUser){
@@ -3025,6 +3106,13 @@ document.addEventListener('keydown', function(e){
     pulling = false;
 
     if(pullProgress >= PULL_THRESHOLD && !loadDataInFlight){
+      if(isOffline || !navigator.onLine){
+        ptrIndicator.classList.remove('active');
+        ptrIndicator.style.transform = '';
+        if(ptrSpinner) ptrSpinner.style.transform = '';
+        showSuccessToast('Sin conexión · modo offline');
+        return;
+      }
       isRefreshing = true;
       ptrIndicator.classList.add('ptr-spinning');
       ptrIndicator.style.transform = 'translateX(-50%) translateY(14px)';
@@ -3068,9 +3156,28 @@ document.addEventListener('keydown', function(e){
   }
 });
 document.getElementById('authEmail').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('authPass').focus();});
-document.getElementById('authPass').addEventListener('keydown',function(e){if(e.key==='Enter')submitAuth();});
-document.getElementById('dtPrevMonth').onclick=function(){if(homeAnnualMode){viewYear--;}else if(viewMonth===0){viewMonth=11;viewYear--;}else viewMonth--;dtActiveCat=null;hmSelDay=null;filterDateFrom='';filterDateTo='';saveUiState();dtRender();};
-document.getElementById('dtNextMonth').onclick=function(){if(homeAnnualMode){viewYear++;}else if(viewMonth===11){viewMonth=0;viewYear++;}else viewMonth++;dtActiveCat=null;hmSelDay=null;filterDateFrom='';filterDateTo='';saveUiState();dtRender();};
+document.getElementById('authPass').addEventListener('keydown',function(e){if(e.key==='Enter'){if(authMode==='register'){var p2=document.getElementById('authPass2');if(p2){p2.focus();return;}}submitAuth();}});
+var _ap2=document.getElementById('authPass2');if(_ap2)_ap2.addEventListener('keydown',function(e){if(e.key==='Enter')submitAuth();});
+var _rp1=document.getElementById('resetPass1');if(_rp1)_rp1.addEventListener('keydown',function(e){if(e.key==='Enter'){var rp2=document.getElementById('resetPass2');if(rp2)rp2.focus();}});
+var _rp2=document.getElementById('resetPass2');if(_rp2)_rp2.addEventListener('keydown',function(e){if(e.key==='Enter')submitNewPassword();});
+function prevMonth(){
+  if(homeAnnualMode){viewYear--;}
+  else if(viewMonth===0){viewMonth=11;viewYear--;}
+  else viewMonth--;
+  activeCatId=null;dtActiveCat=null;hmSelDay=null;filterDateFrom='';filterDateTo='';
+  saveUiState();
+  refreshTab();
+}
+function nextMonth(){
+  if(homeAnnualMode){viewYear++;}
+  else if(viewMonth===11){viewMonth=0;viewYear++;}
+  else viewMonth++;
+  activeCatId=null;dtActiveCat=null;hmSelDay=null;filterDateFrom='';filterDateTo='';
+  saveUiState();
+  refreshTab();
+}
+document.getElementById('dtPrevMonth').onclick=prevMonth;
+document.getElementById('dtNextMonth').onclick=nextMonth;
 var _lastAppWidth=window.innerWidth;
 window.addEventListener('resize',function(){
   if(window.innerWidth===_lastAppWidth)return;
@@ -3089,6 +3196,7 @@ window.addEventListener('resize',function(){
     window._resizeChartTimer=setTimeout(function(){refreshTab();setFlipHeight('homeFlipInner');setFlipHeight('dtFlipInner');},200);
   } else {
     IS_DESKTOP=nowDesktop;
+    if(typeof positionAuthTabPill==='function')positionAuthTabPill();
   }
 });
 var inPasswordRecovery=false;
