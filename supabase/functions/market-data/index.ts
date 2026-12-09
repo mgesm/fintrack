@@ -65,12 +65,23 @@ async function yahooChart(symbol: string, range: string, interval: string) {
 
 function yahooSearchItems(data: any, originalInput: string) {
   const quotes = data?.quotes || [];
-  return quotes.slice(0, 8).map((q: any) => ({
-    symbol: originalInput.toUpperCase(),
-    instrument_name: q?.shortname || q?.longname || q?.name || originalInput.toUpperCase(),
-    instrument_type: "Fondo de inversión",
-    currency: q?.currency || "EUR",
-  }));
+  const seen = new Set<string>();
+  const out: Array<{ symbol: string; instrument_name: string; instrument_type: string; currency: string }> = [];
+  const upper = originalInput.toUpperCase();
+  for (const q of quotes) {
+    const name = String(q?.shortname || q?.longname || q?.name || upper).trim();
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      symbol: upper,
+      instrument_name: name,
+      instrument_type: "Fondo de inversión",
+      currency: q?.currency || "EUR",
+    });
+    if (out.length >= 8) break;
+  }
+  return out;
 }
 
 async function yahooQuote(input: string) {
@@ -105,8 +116,9 @@ async function yahooQuote(input: string) {
 async function yahooHistory(input: string, interval: string, outputsize: number) {
   const symbol = await yahooSymbolFor(input);
   const isIntraday = interval === "5min";
-  const range = isIntraday ? "5d" : outputsize <= 35 ? "1mo" : outputsize <= 190 ? "1y" : "5y";
-  const yahooInterval = isIntraday ? "5m" : "1d";
+  const isWeekly = interval === "1week";
+  const range = isIntraday ? "5d" : isWeekly ? "5y" : outputsize <= 35 ? "1mo" : outputsize <= 370 ? "1y" : "5y";
+  const yahooInterval = isIntraday ? "5m" : isWeekly ? "1wk" : "1d";
   const result = await yahooChart(symbol, range, yahooInterval);
   const timestamps = result?.timestamp || [];
   const closes = result?.indicators?.quote?.[0]?.close || [];

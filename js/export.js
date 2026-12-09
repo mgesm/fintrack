@@ -12,19 +12,27 @@ function rangeBounds(range){
 }
 function openExportModal(scope){
   lastModalTrigger=document.activeElement;
-  var mEl=document.getElementById('exportMonth');if(mEl&&!mEl.value)mEl.value=viewYear+'-'+pad(viewMonth+1);
+  var yrs={};
+  transactions.forEach(function(t){if(t.date)yrs[t.date.slice(0,4)]=true;});
+  yrs[String(viewYear||new Date().getFullYear())]=true;
+  if(typeof chartYear==='number')yrs[String(chartYear)]=true;
+  var yrArr=Object.keys(yrs).sort().reverse();
   var yrSel=document.getElementById('exportYear');
   if(yrSel){
-    var yrs={};
-    transactions.forEach(function(t){if(t.date)yrs[t.date.slice(0,4)]=true;});
-    yrs[viewYear||new Date().getFullYear()]=true;
-    var yrArr=Object.keys(yrs).sort().reverse();
     yrSel.innerHTML=yrArr.map(function(y){return '<option value="'+y+'"'+(y===String(chartYear||viewYear)?' selected':'')+'>'+y+'</option>';}).join('');
   }
-  if(scope){
-    var sEl=document.getElementById('exportScope');
-    if(sEl)sEl.value=scope;
+  var mSel=document.getElementById('exportMonthSel');
+  if(mSel){
+    mSel.innerHTML=MONTHS.map(function(mn,idx){return '<option value="'+idx+'"'+(idx===viewMonth?' selected':'')+'>'+capitalize(mn)+'</option>';}).join('');
   }
+  var mySel=document.getElementById('exportMonthYearSel');
+  if(mySel){
+    mySel.innerHTML=yrArr.map(function(y){return '<option value="'+y+'"'+(y===String(viewYear)?' selected':'')+'>'+y+'</option>';}).join('');
+  }
+  var sEl=document.getElementById('exportScope');
+  if(sEl)sEl.value=scope||'month';
+  var st=document.getElementById('exportModalStatus');
+  if(st){st.textContent='';st.className='modal-status';}
   onExportScopeChange();
   document.getElementById('exportModalBg').classList.add('visible');document.getElementById('exportModalBg').setAttribute('aria-hidden','false');lockBodyScroll();
 }
@@ -34,14 +42,27 @@ function onExportScopeChange(){
   document.getElementById('exportMonthWrap').style.display=s==='month'?'block':'none';
   var yrWrap=document.getElementById('exportYearWrap');if(yrWrap)yrWrap.style.display=s==='year'?'block':'none';
   document.getElementById('exportRangeWrap').style.display=s==='range'?'block':'none';
+  var hint=document.getElementById('exportPdfHint');
+  if(hint){
+    if(s==='month')hint.textContent='PDF mensual: incluye KPIs, gráfico de gastos, cuentas, evolución y libro diario.';
+    else if(s==='year')hint.textContent='PDF anual: resumen compacto de los 12 meses y principales categorías del año.';
+    else if(s==='range')hint.textContent='Exporta el periodo seleccionado en PDF, Excel (.xlsx) o CSV.';
+    else hint.textContent='Exporta todo tu historial en PDF, Excel (.xlsx) o CSV.';
+  }
 }
 function exportRangeFromUI(){
   var s=document.getElementById('exportScope').value;
   if(s==='all')return {from:null,to:null,label:'Todo'};
-  if(s==='month'){var m=document.getElementById('exportMonth').value;if(!m){alert('Elige un mes');return null;}var y=parseInt(m.slice(0,4),10),mo=parseInt(m.slice(5,7),10)-1;if(isNaN(y)||isNaN(mo)||mo<0||mo>11){alert('Mes inválido');return null;}return {from:m+'-01',to:lastDayOfMonthStr(y,mo+1),label:capitalize(MONTHS[mo])+' '+y};}
-  if(s==='year'){var yEl=document.getElementById('exportYear');var yr=parseInt(yEl?yEl.value:viewYear,10);if(isNaN(yr)||yr<2000||yr>2100){alert('Año inválido');return null;}return {from:yr+'-01-01',to:yr+'-12-31',label:String(yr)};}
+  if(s==='month'){
+    var mSel=document.getElementById('exportMonthSel'),ySel=document.getElementById('exportMonthYearSel');
+    var mo=parseInt(mSel?mSel.value:viewMonth,10),y=parseInt(ySel?ySel.value:viewYear,10);
+    if(isNaN(y)||isNaN(mo)||mo<0||mo>11){showSuccessToast('Selecciona un mes válido');return null;}
+    var ym=y+'-'+pad(mo+1);
+    return {from:ym+'-01',to:lastDayOfMonthStr(y,mo+1),label:capitalize(MONTHS[mo])+' '+y};
+  }
+  if(s==='year'){var yEl=document.getElementById('exportYear');var yr=parseInt(yEl?yEl.value:viewYear,10);if(isNaN(yr)||yr<2000||yr>2100){showSuccessToast('Año inválido');return null;}return {from:yr+'-01-01',to:yr+'-12-31',label:String(yr)};}
   var f=document.getElementById('exportFrom2').value,t=document.getElementById('exportTo2').value;
-  if(!f||!t){alert('Elige fecha de inicio y fin');return null;}
+  if(!f||!t){showSuccessToast('Elige fecha de inicio y fin');return null;}
   if(f>t){var tmp=f;f=t;t=tmp;}
   return {from:f,to:t,label:f+' a '+t};
 }
@@ -65,33 +86,52 @@ async function ensureExportLibs(fmt){
     await loadScript('./vendor/exceljs.min.js');
   }
 }
+var _exportInFlight=false;
 async function runExport(fmt){
+  if(_exportInFlight)return;
   var scope=document.getElementById('exportScope').value;
   var range=(scope==='year'&&fmt==='pdf')?null:exportRangeFromUI();
   if(!(scope==='year'&&fmt==='pdf')&&!range)return;
+  var btns=document.querySelectorAll('#exportModalBg .export-format-btn');
+  var statusEl=document.getElementById('exportModalStatus');
+  _exportInFlight=true;
+  btns.forEach(function(b){b.disabled=true;});
+  if(statusEl){statusEl.textContent='Generando '+fmt.toUpperCase()+'…';statusEl.className='modal-status';}
   try{
-    await ensureExportLibs(fmt);
-  }catch(e){alert('No se pudo cargar la librería necesaria. Comprueba tu conexión e inténtalo de nuevo.');return;}
-  if(scope==='year'&&fmt==='pdf'){
-    var yrSel=document.getElementById('exportYear');
-    var yr=yrSel?parseInt(yrSel.value,10):(viewYear||new Date().getFullYear());
-    closeExportModal();
-    try {
-      await exportAnnualPDF(yr);
-    } catch(err) {
-      console.error('Error al exportar PDF anual:', err);
-      alert('Error al generar el PDF anual: ' + (err.message || err));
+    try{
+      await ensureExportLibs(fmt);
+    }catch(e){
+      if(statusEl){statusEl.textContent='No se pudo cargar la librería necesaria.';statusEl.className='modal-status status-err';}
+      showSuccessToast('No se pudo cargar la librería necesaria');
+      return;
     }
-    return;
-  }
+    if(scope==='year'&&fmt==='pdf'){
+      var yrSel=document.getElementById('exportYear');
+      var yr=yrSel?parseInt(yrSel.value,10):(viewYear||new Date().getFullYear());
+      try{
+        await exportAnnualPDF(yr);
+        closeExportModal();
+      }catch(errA){
+        console.error('Error al exportar PDF anual:',errA);
+        if(statusEl){statusEl.textContent='Error al generar el PDF anual: '+(errA.message||errA);statusEl.className='modal-status status-err';}
+        showSuccessToast('Error al generar el PDF anual');
+      }
+      return;
+    }
   try {
     if(fmt==='pdf')await exportPDF(range);
     else if(fmt==='xlsx')exportXLSX(range);
     else if(fmt==='csv')exportCSV(range);
+    showSuccessToast(fmt==='pdf'?'PDF descargado con éxito':(fmt==='xlsx'?'Excel descargado con éxito':'CSV descargado con éxito'));
     closeExportModal();
   } catch(err) {
     console.error('Error al exportar:', err);
-    alert('Error al generar la exportación: ' + (err.message || err));
+    if(statusEl){statusEl.textContent='Error al exportar: '+(err.message||err);statusEl.className='modal-status status-err';}
+    showSuccessToast('Error al generar la exportación');
+  }
+  } finally {
+    _exportInFlight=false;
+    btns.forEach(function(b){b.disabled=false;});
   }
 }
 // ── shared helpers for chart images & brand header in PDF/Excel exports ───
@@ -356,18 +396,23 @@ function exportAnnualBarsDataURL(w, h, year) {
   ctx.fillStyle = '#D97706'; ctx.beginPath(); ctx.arc(legX + 138, titleY, 3, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#64748B'; ctx.fillText('Ahorro', legX + 145, titleY);
 
-  var incData = Array(12).fill(0), expData = Array(12).fill(0), savData = [];
+  var incData = Array(12).fill(0), balIncData = Array(12).fill(0), expData = Array(12).fill(0), balExpData = Array(12).fill(0), savData = [];
   ensureTxIndices();
   var yearTxs = _txByYearStr[String(year)] || [];
   yearTxs.forEach(function(t) {
     if (t.is_balance_adjustment) return;
     var m = parseInt(String(t.date).slice(5, 7), 10) - 1;
     if (m >= 0 && m < 12) {
-      if (t.type === 'income') incData[m] += txIncomeImpact(t);
-      else if (t.type === 'expense') expData[m] += txExpenseImpact(t);
+      if (t.type === 'income') {
+        incData[m] += txIncomeImpact(t);
+        balIncData[m] += txBalanceIncomeImpact(t);
+      } else if (t.type === 'expense') {
+        expData[m] += txExpenseImpact(t);
+        balExpData[m] += txBalanceExpenseImpact(t);
+      }
     }
   });
-  for (var m = 0; m < 12; m++) savData.push(incData[m] - expData[m]);
+  for (var m = 0; m < 12; m++) savData.push(balIncData[m] - balExpData[m]);
 
   var maxBar = Math.max(1, Math.max.apply(null, incData.concat(expData)));
   var dataMax = Math.max(maxBar, Math.max.apply(null, savData), 0);
@@ -485,14 +530,30 @@ function exportAnnualNetWorthDataURL(w, h, year) {
     };
   });
 
-  var curX = w - 16; ctx.textAlign = 'right'; ctx.font = '500 8.5px Inter, -apple-system, sans-serif';
-  series.slice().reverse().forEach(function(se) {
-    var lbl = se.label.slice(0, 14);
-    var tw = ctx.measureText(lbl).width;
-    ctx.fillStyle = '#64748B'; ctx.fillText(lbl, curX, titleY);
-    ctx.fillStyle = se.color; ctx.beginPath(); ctx.arc(curX - tw - 6, titleY, 3, 0, Math.PI * 2); ctx.fill();
-    curX -= (tw + 18);
-  });
+  var legRows = 1;
+  ctx.font = '500 8.5px Inter, -apple-system, sans-serif';
+  if (series.length > 4) {
+    legRows = 2;
+    ctx.textAlign = 'left';
+    var lx = 16, ly = titleY + 13;
+    series.forEach(function(se) {
+      var lbl = se.label.slice(0, 14);
+      var tw = ctx.measureText(lbl).width;
+      if (lx + tw + 18 > w - 16) { lx = 16; ly += 11; }
+      ctx.fillStyle = se.color; ctx.beginPath(); ctx.arc(lx + 3, ly, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#64748B'; ctx.fillText(lbl, lx + 9, ly);
+      lx += tw + 18;
+    });
+  } else {
+    var curX = w - 16; ctx.textAlign = 'right';
+    series.slice().reverse().forEach(function(se) {
+      var lbl = se.label.slice(0, 14);
+      var tw = ctx.measureText(lbl).width;
+      ctx.fillStyle = '#64748B'; ctx.fillText(lbl, curX, titleY);
+      ctx.fillStyle = se.color; ctx.beginPath(); ctx.arc(curX - tw - 6, titleY, 3, 0, Math.PI * 2); ctx.fill();
+      curX -= (tw + 18);
+    });
+  }
 
   var all = [];
   series.forEach(function(se) {
@@ -503,8 +564,8 @@ function exportAnnualNetWorthDataURL(w, h, year) {
   var ax = axisTicks(Math.min(0, minVal), maxVal, 4), y0 = ax.min, y1 = ax.max;
   if (y1 === y0) { y1 = y0 + 100; }
 
-  // Espacio holgado: padT = 48 proporciona 28px de aire limpio entre el título (titleY=20) y los gráficos
-  var padL = 48, padR = 16, padT = 48, padB = 24;
+  // Espacio holgado: padT = 48 (o 58 si leyenda en 2 líneas) proporciona aire limpio
+  var padL = 48, padR = 16, padT = legRows > 1 ? 58 : 48, padB = 24;
   var plotW = w - padL - padR, plotH = h - padT - padB;
   function X(m) { return padL + (plotW / 12) * m + (plotW / 12) / 2; }
   function Y(v) { return padT + plotH - ((v - y0) / (y1 - y0)) * plotH; }
@@ -571,7 +632,9 @@ async function exportAnnualPDF(year) {
         expByMonth[mo] += exp;
         balExpByMonth[mo] += txBalanceExpenseImpact(t);
         var c = txDisplayCategory(t);
-        catTotals[c.name] = (catTotals[c.name] || 0) + exp;
+        var cKey = t.category || c.name;
+        if (!catTotals[cKey]) catTotals[cKey] = { name: c.name, amount: 0 };
+        catTotals[cKey].amount += exp;
       }
     }
   });
@@ -608,7 +671,7 @@ async function exportAnnualPDF(year) {
     var cx = i * (cardW + 10);
     ctxK.fillStyle = c.bg;
     ctxK.beginPath();
-    ctxK.roundRect(cx, 0, cardW, 84, 14);
+    if (ctxK.roundRect) ctxK.roundRect(cx, 0, cardW, 84, 14); else ctxK.rect(cx, 0, cardW, 84);
     ctxK.fill();
     ctxK.strokeStyle = 'rgba(0,0,0,0.06)'; ctxK.lineWidth = 1; ctxK.stroke();
     ctxK.fillStyle = '#64748B'; ctxK.font = '700 10px Inter, -apple-system, sans-serif';
@@ -681,10 +744,10 @@ async function exportAnnualPDF(year) {
   doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(15, 23, 42);
   doc.text('DISTRIBUCIÓN PRINCIPAL DE GASTOS ANUALES', M, y);
   y += 6;
-  var sortedCats = Object.entries(catTotals).sort(function(a,b){return b[1]-a[1];}).slice(0, 6);
+  var sortedCats = Object.values(catTotals).sort(function(a,b){return b.amount-a.amount;}).slice(0, 6);
   if (sortedCats.length) {
     sortedCats.forEach(function(catEntry){
-      var cName = catEntry[0], cAmt = catEntry[1];
+      var cName = capitalize(catEntry.name).slice(0, 26), cAmt = catEntry.amount;
       var pct = totalExp > 0 ? (cAmt / totalExp * 100) : 0;
       doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(30, 41, 59);
       doc.text(cName, M + 2, y + 3.5);
@@ -718,7 +781,10 @@ async function exportPDF(range) {
   if (typeof window.jspdf === 'undefined') { alert('Librería PDF no cargada, inténtalo en unos segundos.'); return; }
   range = range || currentMonthRange();
   var rb = rangeBounds(range);
-  var year = parseInt(rb.from.slice(0, 4), 10) || 2026;
+  var startYear = parseInt(rb.from.slice(0, 4), 10) || 2026;
+  var endYear = parseInt(rb.to.slice(0, 4), 10) || startYear;
+  var isMultiYear = startYear !== endYear;
+  var year = endYear;
   var doc = new window.jspdf.jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   var PW = 210, PH = 297, M = 14, UW = PW - 2 * M; // 182mm usable width
   var txs = getExportTx(range).sort(function(a, b) { return new Date(b.date) - new Date(a.date); });
@@ -845,16 +911,20 @@ async function exportPDF(range) {
   }
 
   // 5. SECCIÓN ANUAL (Ingresos vs Gastos y Ahorro Mensual + Evolución Mensual del Patrimonio)
-  var annualChartH = 35;
-  try {
-    doc.addImage(exportAnnualBarsDataURL(728, 146, year), 'PNG', M, y, UW, annualChartH);
-  } catch (e) {}
-  y += annualChartH + 4;
+  if (!isMultiYear) {
+    var annualChartH = 35;
+    if (y + annualChartH * 2 + 12 > 278) { doc.addPage(); y = 14; }
+    try {
+      doc.addImage(exportAnnualBarsDataURL(728, 146, year), 'PNG', M, y, UW, annualChartH);
+    } catch (e) {}
+    y += annualChartH + 4;
 
-  try {
-    doc.addImage(exportAnnualNetWorthDataURL(728, 146, year), 'PNG', M, y, UW, annualChartH);
-  } catch (e) {}
-  y += annualChartH + 5;
+    if (y + annualChartH + 6 > 278) { doc.addPage(); y = 14; }
+    try {
+      doc.addImage(exportAnnualNetWorthDataURL(728, 146, year), 'PNG', M, y, UW, annualChartH);
+    } catch (e) {}
+    y += annualChartH + 5;
+  }
 
   // 6. PÁGINA 2: GASTOS POR CATEGORÍA Y CONTROL PRESUPUESTARIO
   doc.addPage(); y = 14;
@@ -1044,30 +1114,37 @@ async function exportPDF(range) {
       var c = txDisplayCategory(t);
       var mainTitle = isTra ? (accNameById(t.account_id) + ' -> ' + accNameById(t.to_account_id)) : (isAdj ? 'Ajuste de saldo' : capitalize(c.name));
 
-      // Línea 1: Categoría / concepto + subcategoría + insignias
+      // Línea 1: Categoría / concepto + subcategoría + insignias (recortada antes del importe)
       var line1Y = rowTop + 3.2;
+      var maxLine1X = PW - M - 32;
       doc.setFont('helvetica', 'bold'); doc.setFontSize(7.6); doc.setTextColor(15, 23, 42);
       var cleanTitle = mainTitle.replace(/→/g, '->');
+      while (cleanTitle.length > 6 && textX + doc.getTextWidth(cleanTitle) > maxLine1X) {
+        cleanTitle = cleanTitle.slice(0, -2) + '…';
+      }
       doc.text(cleanTitle, textX, line1Y);
 
       var titleW = doc.getTextWidth(cleanTitle);
       var curLine1X = textX + titleW;
 
-      if (!isTra && !isAdj && t.subcategory) {
+      if (!isTra && !isAdj && t.subcategory && curLine1X + 10 < maxLine1X) {
         doc.setFont('helvetica', 'normal'); doc.setFontSize(7.0); doc.setTextColor(100, 116, 139);
         var subText = ' · ' + capitalize(t.subcategory);
+        while (subText.length > 5 && curLine1X + doc.getTextWidth(subText) > maxLine1X) {
+          subText = subText.slice(0, -2) + '…';
+        }
         doc.text(subText, curLine1X, line1Y);
         curLine1X += doc.getTextWidth(subText);
       }
 
-      if (txEffMode === 1) {
+      if (txEffMode === 1 && curLine1X + 19 <= maxLine1X) {
         curLine1X += 2.2;
         doc.setFillColor(254, 243, 199); doc.setDrawColor(251, 191, 36); doc.setLineWidth(0.12);
         doc.roundedRect(curLine1X, line1Y - 2.5, 16, 3.2, 0.7, 0.7, 'FD');
         doc.setFont('helvetica', 'bold'); doc.setFontSize(5.6); doc.setTextColor(180, 83, 9);
         doc.text('Solo balance', curLine1X + 8, line1Y - 0.3, { align: 'center' });
         curLine1X += 17;
-      } else if (txEffMode === 2) {
+      } else if (txEffMode === 2 && curLine1X + 17 <= maxLine1X) {
         curLine1X += 2.2;
         doc.setFillColor(241, 245, 249); doc.setDrawColor(226, 232, 240); doc.setLineWidth(0.12);
         doc.roundedRect(curLine1X, line1Y - 2.5, 14, 3.2, 0.7, 0.7, 'FD');
@@ -1076,7 +1153,7 @@ async function exportPDF(range) {
         curLine1X += 15;
       }
 
-      if (t.recurring) {
+      if (t.recurring && curLine1X + 17 <= maxLine1X) {
         curLine1X += 2.2;
         doc.setFillColor(240, 253, 244); doc.setDrawColor(187, 247, 208); doc.setLineWidth(0.12);
         doc.roundedRect(curLine1X, line1Y - 2.5, 14, 3.2, 0.7, 0.7, 'FD');
@@ -1299,13 +1376,13 @@ function validateImportData(d){
     checkDupIds(d.budgets,'presupuesto');
   }
   if(d.recurrenceExclusions!==undefined){
-    if(!Array.isArray(d.recurrenceExclusions))throw new Error('exclusiones de recurrencia: formato invÃ¡lido');
+    if(!Array.isArray(d.recurrenceExclusions))throw new Error('exclusiones de recurrencia: formato inválido');
     d.recurrenceExclusions.forEach(function(x,i){
-      if(!x||!isId(x.id))throw new Error('exclusiÃ³n #'+i+': id invÃ¡lido');
-      if(!isStr(x.recur_series_id,160))throw new Error('exclusiÃ³n #'+i+': serie invÃ¡lida');
-      if(!isStr(x.skipped_date,10)||!/^\d{4}-\d{2}-\d{2}$/.test(x.skipped_date))throw new Error('exclusiÃ³n #'+i+': fecha invÃ¡lida');
+      if(!x||!isId(x.id))throw new Error('exclusión #'+i+': id inválido');
+      if(!isStr(x.recur_series_id,160))throw new Error('exclusión #'+i+': serie inválida');
+      if(!isStr(x.skipped_date,10)||!/^\d{4}-\d{2}-\d{2}$/.test(x.skipped_date))throw new Error('exclusión #'+i+': fecha inválida');
     });
-    checkDupIds(d.recurrenceExclusions,'exclusiÃ³n');
+    checkDupIds(d.recurrenceExclusions,'exclusión');
   }
   if(d.transactionVoids!==undefined){
     if(!Array.isArray(d.transactionVoids))throw new Error('anulaciones: formato inválido');
@@ -1352,7 +1429,7 @@ async function importJSONFile(input){
   var file=input&&input.files&&input.files[0];if(!file)return;
   var status=document.getElementById('importStatus');
   try{
-    if(file.size>10485760)throw new Error('la copia supera el tamaño máximo de 10 MB');
+    if(file.size>52428800)throw new Error('la copia supera el tamaño máximo de 50 MB');
     if(status){status.textContent='leyendo archivo...';status.className='status-msg';}
     await importJSON(await readBackupFile(file),status);
   }catch(e){
@@ -1386,7 +1463,7 @@ async function importJSON(rawInput,statusEl){
   if(isOffline){if(s){s.textContent='No puedes importar datos mientras estás sin conexión. Conéctate a Internet para generar el respaldo previo de seguridad.';s.className='status-msg status-err';}return;}
   function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
   try{
-    if(raw.length>10485760)throw new Error('la copia supera el tamaño máximo de 10 MB');
+    if(raw.length>52428800)throw new Error('la copia supera el tamaño máximo de 50 MB');
     var d=normalizeImportedBackup(JSON.parse(raw));
     validateImportData(d);
     var pendingNote=offlineQueue.length?(' Tienes '+offlineQueue.length+' cambios offline pendientes que se descartarán al importar.'):'';
@@ -1516,7 +1593,7 @@ function exportXLSX(range){
   titleRow(ws1,'fintrack — Registro de Transacciones',9);
   subtitleRow(ws1,9);
   ws1.addRow([]);
-  var h1=ws1.addRow(['Fecha','Tipo','Categoría','Subcategoría','Nota','Cuenta','Etiquetas','Recurrente','Importe (€)']);
+  var h1=ws1.addRow(['Fecha','Tipo','Categoría','Subcategoría','Nota','Cuenta','Computa','Recurrente','Importe (€)']);
   h1.height=20;
   h1.eachCell(function(cell){cell.style=hdrStyle(C.dark,C.white,10,true,'center');});
 
@@ -1537,11 +1614,9 @@ function exportXLSX(range){
     var typeLabel=t.is_balance_adjustment?'Ajuste de saldo':(isExp?'Gasto':isInc?'Ingreso':'Transferencia');
     var catLabel=t.is_balance_adjustment?'Actualización de saldo':(t.type==='transfer'?(accNameById(t.account_id)+' → '+accNameById(t.to_account_id)):catById(t.category).name);
     var accLabel=t.type==='transfer'?(accNameById(t.account_id)+' → '+accNameById(t.to_account_id)):accNameById(t.account_id);
-    var rowTags=(t.tags||[]).filter(function(g){return g!=='_no_calc'&&g!=='_no_expense';});
     var mEff=getEffectiveTxCalcMode(t);
-    if(mEff===1)rowTags.push('solo balance');
-    else if(mEff===2)rowTags.push('no computa');
-    var row=ws1.addRow([t.date,typeLabel,catLabel,t.subcategory||'',t.note||'',accLabel,rowTags.join(', '),t.recurring?'Sí':'No',amount]);
+    var computaLabel=mEff===0?'Sí':(mEff===1?'Solo balance':'No');
+    var row=ws1.addRow([t.date,typeLabel,catLabel,t.subcategory||'',t.note||'',accLabel,computaLabel,t.recurring?'Sí':'No',amount]);
     row.height=18;
     var typeColor=isExp?C.red:isInc?C.green:C.text2;
     row.getCell(1).style=dataStyle(bg,C.text,'center');

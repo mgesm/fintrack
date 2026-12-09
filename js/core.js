@@ -1,6 +1,6 @@
 'use strict';
-var APP_VERSION='2026.12.09.1';
-var APP_PUBLISHED_AT='09/12/2026 10:38 CET';
+var APP_VERSION='2026.12.09.2';
+var APP_PUBLISHED_AT='09/12/2026 13:35 CET';
 var SB_URL='https://sswktibdpxqrumsqsegi.supabase.co';
 var SB_KEY='sb_publishable_A4Lahtw5TjoD3hajMJITfw_o-p2zgH_';
 var sb=window.supabase.createClient(SB_URL,SB_KEY);
@@ -204,16 +204,6 @@ function setSync(s){
   if(s==='ok'&&currentUser)try{localStorage.setItem('ft_last_sync_'+currentUser.id,new Date().toISOString());}catch(e){}
   var live=document.getElementById('ariaLive');
   if(live)live.textContent=s==='ok'?'Sincronización completada':s==='syncing'?'Sincronizando':s==='err'?'Hay cambios pendientes o un problema de sincronización':'';
-  var summary=document.getElementById('syncStatusSummary');
-  if(summary)summary.textContent=syncStatusSummary();
-}
-function syncStatusSummary(){
-  if(isOffline)return 'Sin conexión · los cambios se guardarán al reconectar.';
-  if(offlineQueue.length)return offlineQueue.length+' cambio'+(offlineQueue.length===1?'':'s')+' pendiente'+(offlineQueue.length===1?'':'s')+' de sincronizar.';
-  if(syncState==='syncing')return 'Sincronizando tus datos…';
-  if(syncState==='err')return 'No se pudo completar la última sincronización. Inténtalo de nuevo.';
-  var last=currentUser?localStorage.getItem('ft_last_sync_'+currentUser.id):null;
-  return last?'Sincronizado · '+new Date(last).toLocaleString('es-ES',{dateStyle:'medium',timeStyle:'short'}):'Sincronizado correctamente.';
 }
 function openSettings(){
   if(!IS_DESKTOP&&activeTab===5){
@@ -233,13 +223,6 @@ function updatePeriodToolbar(){
     gear.setAttribute('aria-label',activeTab===5?'Volver de ajustes':'Abrir ajustes');
     gear.setAttribute('title',activeTab===5?'Volver':'Ajustes');
   }
-}
-function setAccent(color){
-  var el=document.documentElement;
-  el.style.setProperty('--accent',color);
-  el.style.setProperty('--accent-grad','linear-gradient(135deg,'+color+','+color+'cc)');
-  try{localStorage.setItem('ft_accent',color);}catch(e){}
-  if(typeof refreshTab==='function'&&currentUser&&!loadDataInFlight)refreshTab();
 }
 function setTheme(mode){
   if(mode==='system'){document.documentElement.removeAttribute('data-theme');localStorage.removeItem('ft_theme');}

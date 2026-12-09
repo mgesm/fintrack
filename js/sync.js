@@ -214,6 +214,7 @@ function openSyncTray(){
     +itemsHtml
     +'<div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;">'
     +(total>0?'<button type="button" id="btnRetrySyncTray" style="background:var(--accent-grad);border:none;color:#fff;border-radius:var(--radius-md);min-height:44px;padding:12px;font:700 14px var(--font);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Reintentar sincronización ahora</button>':'')
+    +(issues.length>0?'<button type="button" id="btnRetrySyncIssues" style="background:var(--bg3);border:1px solid var(--card-border);color:var(--text);border-radius:var(--radius-md);min-height:44px;padding:12px;font:700 13px var(--font);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>Reintentar incidencias ('+issues.length+')</button>':'')
     +(total>0?'<button type="button" id="btnExportSyncRescue" style="background:var(--bg3);border:1px solid var(--card-border);color:var(--text);border-radius:var(--radius-md);min-height:44px;padding:12px;font:700 13px var(--font);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Descargar JSON de rescate</button>':'')
     +(issues.length>0?'<button type="button" id="btnClearSyncIssues" style="background:rgba(255,59,48,0.12);border:none;color:var(--red-text,var(--red));border-radius:var(--radius-md);min-height:44px;padding:11px;font:700 13px var(--font);cursor:pointer;">Limpiar incidencias resueltas</button>':'')
     +'<button type="button" id="btnCloseSyncTray" style="background:none;border:none;color:var(--text3);min-height:44px;padding:10px;font:600 13px var(--font);cursor:pointer;">Cerrar</button>'
@@ -259,6 +260,30 @@ function openSyncTray(){
       close();
       openSyncTray();
       showSuccessToast(ok?'Quedan operaciones o incidencias pendientes':'No se pudo completar la sincronización');
+    }
+  };
+  var riBtn=overlay.querySelector('#btnRetrySyncIssues');
+  if(riBtn)riBtn.onclick=async function(){
+    if(isOffline||!navigator.onLine){
+      if(trayMsg){trayMsg.textContent='Sin conexión · conéctate para reintentar incidencias.';trayMsg.className='status-msg status-err';}
+      showSuccessToast('Sin conexión · conéctate para reintentar');
+      return;
+    }
+    var currentIssues=getSyncIssues();
+    var opsToRetry=currentIssues.map(function(iss){return iss&&iss.op;}).filter(Boolean);
+    if(!opsToRetry.length){clearSyncIssues();close();return;}
+    this.disabled=true;this.textContent='Reintentando…';
+    opsToRetry.forEach(function(op){offlineQueue.push(op);});
+    saveSyncIssues([]);
+    await persistOfflineQueue();
+    updateSyncTrayBadge();
+    var ok=await loadData(true);
+    close();
+    if(ok&&offlineQueue.length===0&&getSyncIssues().length===0){
+      showSuccessToast('Incidencias resincronizadas');
+    }else{
+      openSyncTray();
+      showSuccessToast('Algunas incidencias siguen pendientes');
     }
   };
   var eBtn=overlay.querySelector('#btnExportSyncRescue');if(eBtn)eBtn.onclick=function(){var rescue={queue:offlineQueue,issues:getSyncIssues(),exported_at:new Date().toISOString()};var blob=new Blob([JSON.stringify(rescue,null,2)],{type:'application/json'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='fintrack_sync_rescue_'+todayStr()+'.json';a.click();setTimeout(function(){URL.revokeObjectURL(a.href);},1000);};
@@ -373,6 +398,7 @@ async function sendPasswordReset(){
   else{msg.textContent='revisa tu email para restablecer la contraseña';msg.className='auth-msg ok';}
 }
 function showResetPasswordForm(){
+  document.body.classList.add('auth-visible');
   document.getElementById('loadingOverlay').classList.add('hidden');
   document.getElementById('authScreen').style.display='flex';
   ['appHeader','mainChart','bottomNav'].forEach(function(id){var el=document.getElementById(id);if(el)el.style.display='none';});
@@ -476,6 +502,7 @@ function countUp(el,endVal,formatFn,ms){
   el._countRAF=requestAnimationFrame(step);
 }
 function showApp(){
+  document.body.classList.remove('auth-visible');
   document.getElementById('authScreen').style.display='none';
   document.getElementById('offlineBanner').classList.toggle('show',isOffline);
   _numbersAnimated=false;
@@ -494,7 +521,6 @@ function showApp(){
   }
   try{
     restoreUiState();
-    var accent=localStorage.getItem('ft_accent');if(accent)setAccent(accent);
     offlineQueue=[];
     IS_DESKTOP=window.innerWidth>=768;
     if(IS_DESKTOP){
@@ -528,6 +554,7 @@ function showApp(){
   try{subscribeRealtime();}catch(rtError){}
 }
 function showAuth(){
+  document.body.classList.add('auth-visible');
   document.getElementById('loadingOverlay').classList.add('hidden');
   document.getElementById('authScreen').style.display='flex';
   ['appHeader','mainChart','bottomNav','dtLayout'].forEach(function(id){var el=document.getElementById(id);if(el)el.style.display='none';});
@@ -809,7 +836,6 @@ async function loadData(force){
     hideLoading();
     if(isActiveLoad(uid,generation)){
       try{if(IS_DESKTOP){if(typeof dtRender==='function')dtRender();}else{render();}}catch(renderError){setSync('err');}
-      try{scheduleAutoBackup();}catch(backupError){}
     }
   }
   return loadSucceeded;
@@ -826,13 +852,6 @@ function saveLocalCache(){
   _saveCacheTimer=setTimeout(function(){
     saveSecureLocalCache(currentUser.id,currentCachePayload()).catch(function(error){console.warn('No se pudo cifrar la caché local',error);});
   },200);
-}
-function scheduleAutoBackup(){
-  if(!currentUser)return;
-  if(localStorage.getItem('ft_auto_backup_'+currentUser.id)!=='enabled')return;
-  var last=localStorage.getItem('ft_last_backup_'+currentUser.id);
-  var now=new Date();
-  if((!last||(now-new Date(last))>7*24*60*60*1000)&&transactions.length>0)downloadBackupNow();
 }
 async function downloadBackupNow(){
   if(!currentUser)return;
@@ -858,7 +877,11 @@ async function downloadBackupNow(){
   localStorage.setItem('ft_last_backup_'+currentUser.id,now.toISOString());
   refreshTab();
 }
-async function loadLatestCommitTime(){var el=document.getElementById('appPublishedAt');if(!el)return;try{var r=await fetch('https://api.github.com/repos/mgesm/fintrack/commits/main',{headers:{Accept:'application/vnd.github+json'}});var d=await r.json(),date=d&&d.commit&&d.commit.committer&&d.commit.committer.date;if(!date)throw 0;el.textContent=new Date(date).toLocaleString('es-ES',{timeZone:'Europe/Madrid',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'short'});}catch(e){el.textContent=APP_PUBLISHED_AT;}}
+async function loadLatestCommitTime(){
+  var el=document.getElementById('appPublishedAt');if(!el)return;
+  if(isOffline||!navigator.onLine){el.textContent=APP_PUBLISHED_AT;return;}
+  try{var r=await fetch('https://api.github.com/repos/mgesm/fintrack/commits/main',{headers:{Accept:'application/vnd.github+json'}});var d=await r.json(),date=d&&d.commit&&d.commit.committer&&d.commit.committer.date;if(!date)throw 0;el.textContent=new Date(date).toLocaleString('es-ES',{timeZone:'Europe/Madrid',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'short'});}catch(e){el.textContent=APP_PUBLISHED_AT;}
+}
 var _isExplicitSignOut=false,_preserveQueueOnSignOut=false;
 function resetAppState(uid,preserveQueue){
   if(uid){
@@ -948,12 +971,20 @@ async function clearLocalCacheAndResync(){
   if(ok)showSuccessToast('Caché local limpiada y resincronizada');
 }
 async function clearTxs(){
+  if(isOffline||!navigator.onLine){showSuccessToast('Sin conexión · conéctate para borrar los movimientos');return;}
   var accepted=await confirmCriticalAction({title:'Borrar movimientos',description:'Se descargará una copia previa y se eliminarán todos los movimientos, exclusiones y anulaciones. Esta acción no se puede deshacer.',counts:{movimientos:transactions.length},phrase:'BORRAR',approveLabel:'Borrar movimientos'});
   if(!accepted)return;
-  try{exportJSON();}catch(e){showSuccessToast('No se pudo descargar la copia previa');return;}
-  setSync('syncing');
-  var cleared=await sb.rpc('clear_fintrack_data');
-  if(cleared.error){setSync('err');return;}
-  transactions=[];recurrenceExclusions=[];transactionVoids=[];saveLocalCache();setSync('ok');refreshTab();
+  var btn=document.querySelector('[data-action="clear-txs"]');
+  if(btn)btn.disabled=true;
+  try{
+    try{exportJSON();}catch(e){showSuccessToast('No se pudo descargar la copia previa');return;}
+    setSync('syncing');
+    var cleared=await sb.rpc('clear_fintrack_data');
+    if(cleared.error){setSync('err');showSuccessToast('No se pudieron borrar los movimientos: '+cleared.error.message);return;}
+    transactions=[];recurrenceExclusions=[];transactionVoids=[];saveLocalCache();setSync('ok');refreshTab();
+    showSuccessToast('Movimientos eliminados');
+  }finally{
+    if(btn)btn.disabled=false;
+  }
 }
 

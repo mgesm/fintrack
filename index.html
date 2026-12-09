@@ -35,16 +35,6 @@
 <div class="ptr-indicator" id="ptrIndicator" aria-hidden="true"><div class="ptr-spinner"></div></div>
 <div id="ariaLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 <div class="loading-overlay" id="loadingOverlay"><div class="ld-wm"><span class="ld-base">fin<span>track</span><span class="ld-dot">.</span></span><span class="ld-fill">fin<span>track</span><span class="ld-dot">.</span></span></div></div>
-<div class="lock-screen" id="lockScreen" style="display:none">
-  <div class="lock-logo">fin<span>track</span></div>
-  <div class="lock-title" id="lockTitle">Introduce tu PIN</div>
-  <div class="lock-dots" id="lockDots"></div>
-  <div class="lock-pad" id="lockPad"></div>
-  <button class="lock-bio" id="lockBioBtn" style="display:none" data-action="bio-unlock">
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 11c-1.5 0-2.5 1.2-2.5 3v3"/><path d="M7 17v-4a5 5 0 0 1 8.5-3.6"/><path d="M4.5 13.5V12a7.5 7.5 0 0 1 12-6"/><path d="M14.5 17.5c.3-1 .5-2 .5-3.5"/><path d="M19.5 14c0-1.2 0-2.4-.4-3.5"/></svg>
-    <span>Usar biometría</span>
-  </button>
-</div>
 <div class="auth-screen" id="authScreen">
   <!-- Blurred background orbs -->
   <div class="auth-orb auth-orb-1"></div>
@@ -155,7 +145,7 @@
   <div class="summary">
     <div class="scard t-inc" data-action="quick-filter-kpi" data-mode="income" title="Filtrar solo ingresos" style="cursor:pointer;"><div class="scard-label">Ingresos</div><div class="scard-value inc" id="totalInc">0 €</div></div>
     <div class="scard t-exp" data-action="quick-filter-kpi" data-mode="expense" title="Filtrar solo gastos" style="cursor:pointer;"><div class="scard-label">Gastos</div><div class="scard-value exp" id="totalExp">0 €</div></div>
-    <div class="scard t-bal" data-action="toggle-privacy" title="Alternar modo privado" style="cursor:pointer;"><div class="scard-label" style="display:flex;align-items:center;justify-content:space-between;width:100%;"><span>Balance</span><span id="balPrivacyIcon" style="display:inline-flex;align-items:center;opacity:0.45;transition:opacity 0.2s;"></span></div><div class="scard-value" id="totalBal">0 €</div></div>
+    <div class="scard t-bal" data-action="toggle-privacy" title="Alternar modo privado" style="cursor:pointer;"><div class="scard-label" style="display:flex;align-items:center;justify-content:space-between;width:100%;"><span>Balance</span><span id="balPrivacyIcon" style="display:inline-flex;align-items:center;opacity:0.65;transition:opacity 0.2s;"></span></div><div class="scard-value" id="totalBal">0 €</div></div>
   </div>
   <div id="totalBudgetBar"></div>
   <div class="flip-card" id="homeFlip">
@@ -241,7 +231,10 @@
     <div class="tx-amount-row">
       <div class="tx-amount-col">
         <div class="field-label">Importe</div>
-        <input aria-label="Importe" type="text" inputmode="decimal" enterkeyhint="done" class="field-input" id="txAmount" placeholder="0,00" style="font-family:var(--mono);font-size:22px;font-weight:700;letter-spacing:-0.5px;">
+        <div class="tx-amount-input-wrap">
+          <input aria-label="Importe" type="text" inputmode="decimal" enterkeyhint="done" class="field-input" id="txAmount" placeholder="0,00" style="font-family:var(--mono);font-size:22px;font-weight:700;letter-spacing:-0.5px;">
+          <span class="tx-amount-currency" aria-hidden="true">€</span>
+        </div>
       </div>
       <div class="tx-calc-col" id="txExcludeCalcWrap">
         <div class="field-label">Cálculo</div>
@@ -275,6 +268,11 @@
           <select aria-label="Subcategoría" class="field-input" id="txSubcat"></select>
         </div>
       </div>
+      <div id="txNewCatInline" class="tx-new-cat-inline" style="display:none;">
+        <input type="text" id="txNewCatName" class="field-input" placeholder="Nombre de la nueva categoría..." maxlength="80" aria-label="Nombre de la nueva categoría">
+        <button type="button" class="tx-new-cat-btn save" data-action="save-inline-cat">Crear</button>
+        <button type="button" class="tx-new-cat-btn cancel" data-action="cancel-inline-cat">Cancelar</button>
+      </div>
     </div>
     <div id="txTransferWrap" style="display:none">
       <div style="display:flex;align-items:flex-end;gap:8px;margin-bottom:6px;">
@@ -298,7 +296,7 @@
       </div>
       <div class="tx-field-cell">
         <div class="field-label">Fecha</div>
-        <input aria-label="Fecha" type="date" class="field-input" id="txDate">
+        <input aria-label="Fecha" type="date" class="field-input" id="txDate" data-change="tx-date">
       </div>
     </div>
     <div class="tx-note-wrap">
@@ -328,7 +326,6 @@
           </div>
         </div>
       </div>
-      <div id="tagsWrap" hidden style="display:none"><input type="text" id="tagInput" hidden style="display:none"></div>
     </div>
     <div class="modal-btns"><button class="btn-cancel" data-action="close-modal">Cancelar</button><button class="btn-save" data-action="save-tx">Guardar</button></div>
     <div class="modal-status" id="modalStatus"></div>
@@ -366,7 +363,13 @@
       <option value="range">Rango de fechas</option>
       <option value="all">Todo el histórico</option>
     </select>
-    <div id="exportMonthWrap"><div class="field-label">Mes</div><input type="month" class="field-input" id="exportMonth"></div>
+    <div class="field-hint" id="exportPdfHint"></div>
+    <div id="exportMonthWrap">
+      <div class="tx-fields-grid" style="margin-top:4px;">
+        <div class="tx-field-cell"><div class="field-label">Mes</div><select aria-label="Mes a exportar" class="field-input" id="exportMonthSel"></select></div>
+        <div class="tx-field-cell"><div class="field-label">Año</div><select aria-label="Año a exportar" class="field-input" id="exportMonthYearSel"></select></div>
+      </div>
+    </div>
     <div id="exportYearWrap" style="display:none"><div class="field-label">Año</div><select class="field-input" id="exportYear"></select></div>
     <div id="exportRangeWrap" style="display:none">
       <div class="field-label">Desde</div><input type="date" class="field-input" id="exportFrom2">
@@ -387,6 +390,7 @@
         <span class="export-fmt-name">Datos</span>
       </button>
     </div>
+    <div class="modal-status" id="exportModalStatus"></div>
   </div>
 </div>
 
@@ -403,13 +407,17 @@
         <span style="font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:0.05em;">Saldo teórico</span>
         <span id="adjustTheoreticalDisplay" style="font-family:var(--mono);font-size:18px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums;">0,00 €</span>
       </div>
+      <button type="button" class="adjust-use-th-btn" data-action="use-adjust-theoretical">Usar teórico</button>
     </div>
 
     <div class="field-label">Saldo real en banco</div>
-    <input aria-label="Saldo real" type="text" inputmode="decimal" enterkeyhint="done" class="field-input" id="adjustRealAmount" placeholder="0,00" style="font-family:var(--mono);font-size:22px;font-weight:700;letter-spacing:-0.5px;" data-input="adjust-amount">
+    <div class="adjust-input-row">
+      <button type="button" class="adjust-sign-btn" data-action="toggle-adjust-sign" aria-label="Cambiar signo positivo o negativo" title="Cambiar signo (±)">±</button>
+      <input aria-label="Saldo real" type="text" inputmode="decimal" enterkeyhint="done" class="field-input" id="adjustRealAmount" placeholder="0,00" style="font-family:var(--mono);font-size:22px;font-weight:700;letter-spacing:-0.5px;" data-input="adjust-amount">
+    </div>
 
     <div id="adjustDesfaseBadge" style="margin-top:8px;font-size:13px;font-weight:600;color:var(--text3);display:flex;align-items:center;gap:6px;">
-      Desfase: <span id="adjustDesfaseValue" style="font-family:var(--mono);font-weight:700;">0,00 €</span>
+      Desfase: <span id="adjustDesfaseValue" style="font-family:var(--mono);font-weight:700;">—</span>
     </div>
 
     <div class="field-label" style="margin-top:14px;">Fecha del ajuste</div>
@@ -443,6 +451,7 @@
 
     <div class="field-label" id="budgetModalMonthLabel">Presupuesto mensual</div>
     <input aria-label="Presupuesto mensual" type="text" inputmode="decimal" enterkeyhint="done" class="field-input" id="budgetModalAmount" placeholder="0" style="font-family:var(--mono);font-size:22px;font-weight:700;letter-spacing:-0.5px;">
+    <div id="budgetModalZeroHint" class="field-hint" style="display:none;">Introduce 0 para eliminar el límite mensual.</div>
 
     <div class="field-label" style="margin-top:14px;">Nota o motivo (opcional)</div>
     <input aria-label="Nota de presupuesto" type="text" class="field-input" id="budgetModalNote" placeholder="¿Qué has tenido en cuenta? (ej. seguro, vacaciones...)" maxlength="200">
@@ -488,6 +497,7 @@
     </div>
     <div class="field-label">Icono</div>
     <div class="cat-icon-palette" id="catStyleIconsGrid"></div>
+    <div class="cat-style-icon-name" id="catStyleIconName"></div>
     <div class="field-label" style="margin-top:12px;">Color</div>
     <div class="cat-color-palette" id="catStyleColorsGrid"></div>
     <div class="modal-btns">
@@ -541,7 +551,16 @@
     </div>
   </div>
   <div class="dt-main" id="dtMain">
-    <div class="dt-page-title" id="dtPageTitle">Inicio</div>
+    <div class="dt-page-header" id="dtPageHeader">
+      <div class="dt-page-title-group">
+        <div class="dt-page-title" id="dtPageTitle">Inicio</div>
+        <button type="button" class="dt-page-period-btn" id="dtPagePeriodBtn" data-action="open-month-modal" title="Cambiar periodo" style="display:none;"></button>
+      </div>
+      <div class="home-annual-seg dt-home-seg" id="dtHomePeriodSeg" role="group" aria-label="Periodo en inicio" style="display:none;">
+        <button type="button" class="home-seg-btn active" id="dtHomeMonthlyBtn" data-action="set-home-annual" data-mode="monthly">Mensual</button>
+        <button type="button" class="home-seg-btn" id="dtHomeAnnualSegBtn" data-action="set-home-annual" data-mode="annual">Anual</button>
+      </div>
+    </div>
     <div id="dtTabContent"></div>
   </div>
 
