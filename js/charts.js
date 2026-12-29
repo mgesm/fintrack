@@ -511,9 +511,10 @@ function drawBarRect(ctx,x,y,w,h,color){
   ctx.moveTo(x,y+h);ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);
   ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);ctx.lineTo(x+w,y+h);ctx.closePath();ctx.fill();
 }
-function drawBarChart(canvas,inc,exp,sav){
+function drawBarChart(canvas,inc,exp,sav,uncompExp){
   var priv=isPrivacyMode();
-  var sig=(priv?'1':'0')+'|'+(inc||[]).join(',')+';'+(exp||[]).join(',')+';'+(sav||[]).join(',');
+  var uncomp=Array.isArray(uncompExp)?uncompExp:Array(12).fill(0);
+  var sig=(priv?'1':'0')+'|'+(inc||[]).join(',')+';'+(exp||[]).join(',')+';'+(sav||[]).join(',')+';'+uncomp.join(',');
   // Al volver a Anual se crea un canvas nuevo con el mismo id: debe dibujarse
   // aunque sus datos coincidan con los del canvas que ya fue eliminado.
   if(canvas._barSig===sig)return;
@@ -521,7 +522,8 @@ function drawBarChart(canvas,inc,exp,sav){
   var s=chartSetup(canvas,200);if(!s)return;
   var ctx=s.ctx,W=s.w,H=s.h,padL=40,padR=10,padT=12,padB=22;
   var plotH=H-padT-padB,plotW=W-padL-padR;
-  var maxBar=Math.max(1,Math.max.apply(null,inc.concat(exp)));
+  var totExp=exp.map(function(v,i){return (v||0)+(uncomp[i]||0);});
+  var maxBar=Math.max(1,Math.max.apply(null,inc.concat(totExp)));
   var dataMax=Math.max(maxBar,Math.max.apply(null,sav),0),dataMin=Math.min(0,Math.min.apply(null,sav));
   var ax=axisTicks(dataMin,dataMax,5),y0=ax.min,y1=ax.max;
   function Y(v){return padT+plotH-((v-y0)/(y1-y0))*plotH;}
@@ -531,9 +533,19 @@ function drawBarChart(canvas,inc,exp,sav){
   var slot=plotW/12,barW=Math.min(slot*0.30,13),gap=2,yz=Y(0);
   ctx.textAlign='center';ctx.textBaseline='top';
   for(var m=0;m<12;m++){
-    var cxc=padL+slot*m+slot/2,yi=Y(inc[m]),ye=Y(exp[m]);
+    var cxc=padL+slot*m+slot/2,yi=Y(inc[m]);
+    var expVal=exp[m]||0,uncompVal=uncomp[m]||0;
+    var ye=Y(expVal),yeTot=Y(expVal+uncompVal),expX=cxc+gap/2;
     drawBarRect(ctx,cxc-barW-gap/2,Math.min(yi,yz),barW,Math.abs(yz-yi),'rgba(52,199,89,0.82)');
-    drawBarRect(ctx,cxc+gap/2,Math.min(ye,yz),barW,Math.abs(yz-ye),'rgba(255,59,48,0.76)');
+    if(expVal>0&&uncompVal>0){
+      ctx.fillStyle='rgba(255,59,48,0.76)';
+      ctx.fillRect(expX,Math.min(ye,yz),barW,Math.max(0.6,Math.abs(yz-ye)));
+      drawBarRect(ctx,expX,Math.min(yeTot,ye),barW,Math.max(0.6,Math.abs(ye-yeTot)),'rgba(255,59,48,0.30)');
+    }else if(uncompVal>0){
+      drawBarRect(ctx,expX,Math.min(yeTot,yz),barW,Math.abs(yz-yeTot),'rgba(255,59,48,0.30)');
+    }else{
+      drawBarRect(ctx,expX,Math.min(ye,yz),barW,Math.abs(yz-ye),'rgba(255,59,48,0.76)');
+    }
     ctx.fillStyle=tick;ctx.fillText(MONTHS_S[m],cxc,H-padB+5);
   }
   var savCol=chartCssVar('--amber','#FF9500');
@@ -541,7 +553,7 @@ function drawBarChart(canvas,inc,exp,sav){
   for(var m2=0;m2<12;m2++){var x=padL+slot*m2+slot/2,y=Y(sav[m2]);if(m2===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}
   ctx.stroke();
   for(var m3=0;m3<12;m3++){var x3=padL+slot*m3+slot/2,y3=Y(sav[m3]);ctx.beginPath();ctx.arc(x3,y3,3,0,Math.PI*2);ctx.fillStyle=savCol;ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle='rgba(255,255,255,0.9)';ctx.stroke();}
-  canvas._chart={type:'bar',padL:padL,slot:slot,inc:inc,exp:exp,sav:sav};
+  canvas._chart={type:'bar',padL:padL,slot:slot,inc:inc,exp:exp,uncompExp:uncomp,sav:sav};
   attachChartTip(canvas);
 }
 function drawLineChart(canvas,series,labels){
@@ -599,7 +611,7 @@ function attachChartTip(canvas){
     if(m<0||m>=count){hideChartTip();return;}
     var title=meta.labels?meta.labels[m]:capitalize(MONTHS[m]);
     var tip=getChartTip(),html='<div style="font-weight:700;margin-bottom:4px">'+title+'</div>';
-    if(meta.type==='bar'){html+=chartTipRow('#34C759','Ingresos',meta.inc[m])+chartTipRow('#FF3B30','Gastos',meta.exp[m])+chartTipRow('#FF9500','Ahorro',meta.sav[m]);}
+    if(meta.type==='bar'){html+=chartTipRow('#34C759','Ingresos',meta.inc[m])+chartTipRow('#FF3B30','Gastos',meta.exp[m])+(meta.uncompExp&&meta.uncompExp[m]>0?chartTipRow('rgba(255,59,48,0.35)','No computados',meta.uncompExp[m]):'')+chartTipRow('#FF9500','Ahorro',meta.sav[m]);}
     else{meta.series.forEach(function(se){html+=chartTipRow(se.color,se.label,se.data[m]);});}
     tip.innerHTML=html;tip.style.opacity='1';
     var tx=ev.clientX-tip.offsetWidth/2;
