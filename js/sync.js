@@ -309,12 +309,146 @@ function queueOp(op){
     return false;
   }
 }
-var ftRealtimeChannel=null,ftRealtimeTimer=null;
+var ftRealtimeChannel=null,ftRealtimeTimer=null,_rtUiTimer=null,_rtPendingTables={};
+var REALTIME_TABLES=['transactions','categories','accounts','budgets','patrimony','recurrence_exclusions','transaction_voids','investment_operations'];
+function getTableArrayRef(table){
+  if(table==='transactions')return transactions;
+  if(table==='categories')return categories;
+  if(table==='accounts')return accounts;
+  if(table==='budgets')return budgets;
+  if(table==='patrimony')return patrimony;
+  if(table==='recurrence_exclusions')return recurrenceExclusions;
+  if(table==='transaction_voids')return transactionVoids;
+  if(table==='investment_operations')return investmentOperations;
+  return null;
+}
+function setTableArrayRef(table,arr){
+  if(table==='transactions')transactions=arr;
+  else if(table==='categories')categories=arr;
+  else if(table==='accounts')accounts=arr;
+  else if(table==='budgets')budgets=arr;
+  else if(table==='patrimony')patrimony=arr;
+  else if(table==='recurrence_exclusions')recurrenceExclusions=arr;
+  else if(table==='transaction_voids')transactionVoids=arr;
+  else if(table==='investment_operations')investmentOperations=arr;
+}
+function sortTableArrayInPlace(table,arr){
+  if(table==='categories'||table==='accounts'){
+    arr.sort(function(a,b){return (Number(a.position)||0)-(Number(b.position)||0);});
+  }else if(table==='transactions'){
+    arr.sort(function(a,b){
+      var da=String(a.date||''),db=String(b.date||'');
+      if(da!==db)return db.localeCompare(da);
+      return String(a.id||'').localeCompare(String(b.id||''));
+    });
+  }else if(table==='patrimony'){
+    arr.sort(function(a,b){return ((Number(a.year)||0)-(Number(b.year)||0))||((Number(a.month)||0)-(Number(b.month)||0));});
+  }else if(table==='investment_operations'){
+    arr.sort(function(a,b){return String(b.operation_date||'').localeCompare(String(a.operation_date||''));});
+  }
+}
+function scheduleIncrementalUiRefresh(){
+  clearTimeout(_rtUiTimer);
+  _rtUiTimer=setTimeout(function(){
+    if(!currentUser)return;
+    saveLocalCache();
+    _lastRemoteSyncTs=Date.now();
+    setSync('ok');
+    try{if(IS_DESKTOP){if(typeof dtRender==='function')dtRender();}else{render();}}catch(e){}
+  },220);
+}
+async function syncSingleTable(table){
+  if(!currentUser||isOffline||offlineQueue.length||loadDataInFlight)return false;
+  var uid=currentUser.id;
+  try{
+    var rows=[];
+    if(table==='categories'||table==='accounts'){
+      var r=await withLoadTimeout(sb.from(table).select('*').eq('user_id',uid).order('position'),LOAD_REMOTE_TIMEOUT_MS,'Sincronización incremental de '+table);
+      if(r.error)throw r.error;
+      rows=r.data||[];
+    }else{
+      var orderCfg=null;
+      if(table==='transactions')orderCfg={col:'date',asc:false};
+      else if(table==='patrimony')orderCfg=[{col:'year',asc:true},{col:'month',asc:true}];
+      else if(table==='investment_operations')orderCfg={col:'operation_date',asc:false};
+      var pageSize=1000,from=0,more=true;
+      while(more){
+        var q=sb.from(table).select('*').eq('user_id',uid);
+        if(orderCfg){
+          if(Array.isArray(orderCfg))orderCfg.forEach(function(o){q=q.order(o.col,{ascending:o.asc!==false});});
+          else q=q.order(orderCfg.col,{ascending:orderCfg.asc!==false});
+        }
+        q=q.order('id',{ascending:true});
+        var res=await withLoadTimeout(q.range(from,from+pageSize-1),LOAD_REMOTE_TIMEOUT_MS,'Sincronización incremental de '+table);
+        if(res.error)throw res.error;
+        var batch=res.data||[];
+        rows=rows.concat(batch);
+        if(batch.length<pageSize)more=false;
+        else from+=pageSize;
+      }
+    }
+    if(!currentUser||currentUser.id!==uid)return false;
+    if(table==='transactions')rows.forEach(function(t){if(t.exclude_from_calc===undefined)t.exclude_from_calc=!!(Array.isArray(t.tags)&&t.tags.includes('_no_calc'));});
+    setTableArrayRef(table,rows);
+    if(table==='categories')applyCategoryCustomIcons();
+    reconcileOfflineQueueIntoMemory();
+    scheduleIncrementalUiRefresh();
+    return true;
+  }catch(e){
+    return false;
+  }
+}
+function scheduleTableRefresh(table){
+  if(isOffline||offlineQueue.length||loadDataInFlight)return;
+  _rtPendingTables[table]=true;
+  clearTimeout(ftRealtimeTimer);
+  ftRealtimeTimer=setTimeout(function(){
+    var tables=Object.keys(_rtPendingTables);
+    _rtPendingTables={};
+    if(!currentUser||isOffline||offlineQueue.length||loadDataInFlight)return;
+    if(tables.length>=4){loadData(true);return;}
+    tables.forEach(function(tbl){syncSingleTable(tbl);});
+  },400);
+}
+function handleRealtimePayload(table,payload){
+  if(isOffline||offlineQueue.length||loadDataInFlight)return;
+  var ev=payload&&payload.eventType;
+  var arr=getTableArrayRef(table);
+  if(!arr||!ev){scheduleTableRefresh(table);return;}
+  if(ev==='INSERT'||ev==='UPDATE'){
+    var row=payload.new;
+    if(!row||!row.id){scheduleTableRefresh(table);return;}
+    if(table==='transactions'&&row.exclude_from_calc===undefined){
+      row=Object.assign({},row,{exclude_from_calc:!!(Array.isArray(row.tags)&&row.tags.includes('_no_calc'))});
+    }
+    var idx=arr.findIndex(function(x){return x&&x.id===row.id;});
+    if(idx>=0)arr[idx]=Object.assign({},arr[idx],row);
+    else arr.unshift(row);
+    sortTableArrayInPlace(table,arr);
+    if(table==='categories')applyCategoryCustomIcons();
+    scheduleIncrementalUiRefresh();
+    return;
+  }
+  if(ev==='DELETE'){
+    var oldRow=payload.old;
+    if(!oldRow||!oldRow.id){scheduleTableRefresh(table);return;}
+    setTableArrayRef(table,arr.filter(function(x){return x&&x.id!==oldRow.id;}));
+    scheduleIncrementalUiRefresh();
+    return;
+  }
+  scheduleTableRefresh(table);
+}
 function subscribeRealtime(){
   if(!currentUser||!sb.channel)return;
   if(ftRealtimeChannel){try{sb.removeChannel(ftRealtimeChannel);}catch(e){}}
   var uid=currentUser.id;
-  ftRealtimeChannel=sb.channel('fintrack-'+uid).on('postgres_changes',{event:'*',schema:'public',table:'transactions',filter:'user_id=eq.'+uid},scheduleRemoteRefresh).on('postgres_changes',{event:'*',schema:'public',table:'categories',filter:'user_id=eq.'+uid},scheduleRemoteRefresh).on('postgres_changes',{event:'*',schema:'public',table:'accounts',filter:'user_id=eq.'+uid},scheduleRemoteRefresh).on('postgres_changes',{event:'*',schema:'public',table:'budgets',filter:'user_id=eq.'+uid},scheduleRemoteRefresh).on('postgres_changes',{event:'*',schema:'public',table:'patrimony',filter:'user_id=eq.'+uid},scheduleRemoteRefresh).on('postgres_changes',{event:'*',schema:'public',table:'recurrence_exclusions',filter:'user_id=eq.'+uid},scheduleRemoteRefresh).on('postgres_changes',{event:'*',schema:'public',table:'transaction_voids',filter:'user_id=eq.'+uid},scheduleRemoteRefresh).on('postgres_changes',{event:'*',schema:'public',table:'investment_operations',filter:'user_id=eq.'+uid},scheduleRemoteRefresh).subscribe();
+  var ch=sb.channel('fintrack-'+uid);
+  REALTIME_TABLES.forEach(function(tbl){
+    ch=ch.on('postgres_changes',{event:'*',schema:'public',table:tbl,filter:'user_id=eq.'+uid},function(payload){
+      handleRealtimePayload(tbl,payload);
+    });
+  });
+  ftRealtimeChannel=ch.subscribe();
 }
 function scheduleRemoteRefresh(){
   if(isOffline||offlineQueue.length||loadDataInFlight)return;
@@ -428,6 +562,7 @@ function saveUiState(){
       ham:homeAnnualMode?1:0,
       cy:typeof chartYear==='number'?chartYear:viewYear,
       asv:window._annualSubView||'charts',
+      nw:window._annualNetWorthMode==='total'?'total':'accounts',
       asset:assetDetailState,
       ts:Date.now()
     }));
@@ -445,6 +580,7 @@ function restoreUiState(){
     if(typeof s.ham==='number')homeAnnualMode=(s.ham===1);
     if(typeof s.cy==='number'&&s.cy>=1970&&s.cy<=3000)chartYear=s.cy;
     if(typeof s.asv==='string'&&(s.asv==='charts'||s.asv==='stats'))window._annualSubView=s.asv;
+    if(typeof s.nw==='string'&&(s.nw==='accounts'||s.nw==='total'))window._annualNetWorthMode=s.nw;
     if(isColdStart){
       // Al cerrarse la app por completo, debe arrancar siempre en Inicio
       activeTab=0;
@@ -741,6 +877,14 @@ function reconcileOfflineQueueIntoMemory(){
     else if(op.table==='investment_operations')investmentOperations=applyOp(investmentOperations,op);
   });
 }
+function dataSyncFingerprint(){
+  try{
+    return JSON.stringify([
+      transactions,categories,accounts,patrimony,budgets,
+      recurrenceExclusions,transactionVoids,investmentOperations
+    ]);
+  }catch(e){return '';}
+}
 async function loadData(force){
   if(!currentUser)return false;
   if(loadDataInFlight)return false;
@@ -748,6 +892,7 @@ async function loadData(force){
     return true;
   }
   var uid=currentUser.id,generation=++loadGeneration,loadSucceeded=false;
+  var paintedFromCache=false,beforeRemoteSig='';
   loadDataInFlight=true;
   setSync(isOffline?'err':'syncing');
   try{
@@ -771,6 +916,12 @@ async function loadData(force){
       applyCategoryCustomIcons();
     }
     reconcileOfflineQueueIntoMemory();
+    if(cd&&(categories.length>0||transactions.length>0)&&isActiveLoad(uid,generation)){
+      beforeRemoteSig=dataSyncFingerprint();
+      paintedFromCache=true;
+      hideLoading();
+      try{if(IS_DESKTOP){if(typeof dtRender==='function')dtRender();}else{render();}}catch(cacheRenderErr){}
+    }
   }catch(e){}
   try{
     if(isOffline)return false;
@@ -829,13 +980,18 @@ async function loadData(force){
     // para que processRecurring no regenere la serie ya cancelada.
     await withLoadTimeout(processRecurring(),LOAD_REMOTE_TIMEOUT_MS,'Las recurrencias han tardado demasiado');
     if(!isActiveLoad(uid,generation))return false;
-    saveLocalCache();_lastRemoteSyncTs=Date.now();setSync('ok');loadSucceeded=true;
+    var afterRemoteSig=dataSyncFingerprint();
+    if(!paintedFromCache||afterRemoteSig!==beforeRemoteSig){saveLocalCache();}
+    _lastRemoteSyncTs=Date.now();setSync('ok');loadSucceeded=true;
   }catch(e){setSync('err');}
   finally{
     loadDataInFlight=false;loadDataPromise=null;
     hideLoading();
     if(isActiveLoad(uid,generation)){
-      try{if(IS_DESKTOP){if(typeof dtRender==='function')dtRender();}else{render();}}catch(renderError){setSync('err');}
+      var finalSig=paintedFromCache?dataSyncFingerprint():'';
+      if(!paintedFromCache||finalSig!==beforeRemoteSig){
+        try{if(IS_DESKTOP){if(typeof dtRender==='function')dtRender();}else{render();}}catch(renderError){setSync('err');}
+      }
     }
   }
   return loadSucceeded;
@@ -903,7 +1059,7 @@ function resetAppState(uid,preserveQueue){
   try{sessionStorage.removeItem('ft_session_cache_jwk');sessionStorage.removeItem('ft_session_active');}catch(e){}
   secureCacheKeyPromise=null;_ephemeralCacheKey=null;
   if(ftRealtimeChannel&&sb.removeChannel){try{sb.removeChannel(ftRealtimeChannel);}catch(e){}ftRealtimeChannel=null;}
-  clearTimeout(ftRealtimeTimer);clearTimeout(_queueRetryTimer);_queueRetryCount=0;
+  clearTimeout(ftRealtimeTimer);clearTimeout(_rtUiTimer);clearTimeout(_queueRetryTimer);_rtPendingTables={};_queueRetryCount=0;
   clearBalanceCache();_quoteCache={};_quoteInFlight={};_syncIssuesCache=[];
   _catIconsCache=null;_catExclusionsCache=null;assetHistoryCache={};assetDetailState=null;
   _lastDonutExps=null;_lastDonutEntries=null;_lastHmExps=null;_lastHmByDay=null;

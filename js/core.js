@@ -1,6 +1,6 @@
 'use strict';
-var APP_VERSION='2026.12.29.1';
-var APP_PUBLISHED_AT='29/12/2026 23:10 CET';
+var APP_VERSION='2026.12.30.1';
+var APP_PUBLISHED_AT='30/12/2026 21:10 CET';
 var SB_URL='https://sswktibdpxqrumsqsegi.supabase.co';
 var SB_KEY='sb_publishable_A4Lahtw5TjoD3hajMJITfw_o-p2zgH_';
 var sb=window.supabase.createClient(SB_URL,SB_KEY);

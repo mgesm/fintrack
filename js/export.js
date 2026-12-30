@@ -388,15 +388,7 @@ function exportAnnualBarsDataURL(w, h, year) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillText('Ingresos vs gastos mensuales · ' + year, 16, titleY);
 
-  var legX = w - 216; ctx.font = '500 8.5px Inter, -apple-system, sans-serif';
-  ctx.fillStyle = '#16A34A'; ctx.beginPath(); ctx.arc(legX, titleY, 3, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#64748B'; ctx.fillText('Ingresos', legX + 7, titleY);
-  ctx.fillStyle = '#DC2626'; ctx.beginPath(); ctx.arc(legX + 70, titleY, 3, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#64748B'; ctx.fillText('Gastos', legX + 77, titleY);
-  ctx.fillStyle = '#D97706'; ctx.beginPath(); ctx.arc(legX + 138, titleY, 3, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#64748B'; ctx.fillText('Ahorro', legX + 145, titleY);
-
-  var incData = Array(12).fill(0), balIncData = Array(12).fill(0), expData = Array(12).fill(0), balExpData = Array(12).fill(0), savData = [];
+  var incData = Array(12).fill(0), balIncData = Array(12).fill(0), expData = Array(12).fill(0), balExpData = Array(12).fill(0), uncompExpData = Array(12).fill(0), savData = [];
   ensureTxIndices();
   var yearTxs = _txByYearStr[String(year)] || [];
   yearTxs.forEach(function(t) {
@@ -412,9 +404,29 @@ function exportAnnualBarsDataURL(w, h, year) {
       }
     }
   });
-  for (var m = 0; m < 12; m++) savData.push(balIncData[m] - balExpData[m]);
+  for (var m = 0; m < 12; m++) {
+    uncompExpData[m] = Math.max(0, roundMoney(balExpData[m] - expData[m]));
+    savData.push(balIncData[m] - balExpData[m]);
+  }
+  var hasUncompExp = uncompExpData.some(function(v) { return v > 0; });
 
-  var maxBar = Math.max(1, Math.max.apply(null, incData.concat(expData)));
+  var legX = hasUncompExp ? (w - 304) : (w - 216); ctx.font = '500 8.5px Inter, -apple-system, sans-serif';
+  ctx.fillStyle = '#16A34A'; ctx.beginPath(); ctx.arc(legX, titleY, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#64748B'; ctx.fillText('Ingresos', legX + 7, titleY);
+  ctx.fillStyle = '#DC2626'; ctx.beginPath(); ctx.arc(legX + 66, titleY, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#64748B'; ctx.fillText('Gastos', legX + 73, titleY);
+  if (hasUncompExp) {
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.30)'; ctx.beginPath(); ctx.arc(legX + 124, titleY, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#64748B'; ctx.fillText('No computados', legX + 131, titleY);
+    ctx.fillStyle = '#D97706'; ctx.beginPath(); ctx.arc(legX + 224, titleY, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#64748B'; ctx.fillText('Ahorro', legX + 231, titleY);
+  } else {
+    ctx.fillStyle = '#D97706'; ctx.beginPath(); ctx.arc(legX + 138, titleY, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#64748B'; ctx.fillText('Ahorro', legX + 145, titleY);
+  }
+
+  var totExpData = expData.map(function(v, i) { return (v || 0) + (uncompExpData[i] || 0); });
+  var maxBar = Math.max(1, Math.max.apply(null, incData.concat(totExpData)));
   var dataMax = Math.max(maxBar, Math.max.apply(null, savData), 0);
   var dataMin = Math.min(0, Math.min.apply(null, savData));
   var ax = axisTicks(dataMin, dataMax, 4), y0 = ax.min, y1 = ax.max;
@@ -441,7 +453,9 @@ function exportAnnualBarsDataURL(w, h, year) {
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   for (var m = 0; m < 12; m++) {
     var cxc = padL + slot * m + slot / 2;
-    var yi = Y(incData[m]), ye = Y(expData[m]);
+    var yi = Y(incData[m]);
+    var expVal = expData[m] || 0, uncompVal = uncompExpData[m] || 0;
+    var ye = Y(expVal), yeTot = Y(expVal + uncompVal), expX = cxc + gap / 2;
 
     var iH = Math.abs(yz - yi), iY = Math.min(yi, yz);
     if (iH > 0) {
@@ -452,13 +466,33 @@ function exportAnnualBarsDataURL(w, h, year) {
       ctx.fill();
     }
 
-    var eH = Math.abs(yz - ye), eY = Math.min(ye, yz);
-    if (eH > 0) {
+    if (expVal > 0 && uncompVal > 0) {
       ctx.fillStyle = 'rgba(220, 38, 38, 0.85)';
+      ctx.fillRect(expX, Math.min(ye, yz), barW, Math.max(0.6, Math.abs(yz - ye)));
+      var stackH = Math.max(0.6, Math.abs(ye - yeTot));
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.28)';
       ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(cxc + gap / 2, eY, barW, eH, [2, 2, 0, 0]);
-      else ctx.rect(cxc + gap / 2, eY, barW, eH);
+      if (ctx.roundRect) ctx.roundRect(expX, Math.min(yeTot, ye), barW, stackH, [2, 2, 0, 0]);
+      else ctx.rect(expX, Math.min(yeTot, ye), barW, stackH);
       ctx.fill();
+    } else if (uncompVal > 0) {
+      var uH = Math.abs(yz - yeTot), uY = Math.min(yeTot, yz);
+      if (uH > 0) {
+        ctx.fillStyle = 'rgba(220, 38, 38, 0.28)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(expX, uY, barW, uH, [2, 2, 0, 0]);
+        else ctx.rect(expX, uY, barW, uH);
+        ctx.fill();
+      }
+    } else {
+      var eH = Math.abs(yz - ye), eY = Math.min(ye, yz);
+      if (eH > 0) {
+        ctx.fillStyle = 'rgba(220, 38, 38, 0.85)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(expX, eY, barW, eH, [2, 2, 0, 0]);
+        else ctx.rect(expX, eY, barW, eH);
+        ctx.fill();
+      }
     }
 
     ctx.fillStyle = '#64748B'; ctx.font = '500 8px Inter, -apple-system, sans-serif';

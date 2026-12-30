@@ -290,6 +290,9 @@ document.addEventListener('click',function(e){
     });
   }
   else if(action==='toggle-search-scope')toggleSearchScope();
+  else if(action==='search-scope-all')searchScopeAll();
+  else if(action==='set-cat-sort')setCatSortMode(mode);
+  else if(action==='set-nw-mode')setAnnualNetWorthMode(mode);
   else if(action==='toggle-filters')toggleFilters();
   else if(action==='clear-all-filters')clearAllFilters();
   else if(action==='clear-date-range-ui')clearDateRange();
@@ -597,6 +600,10 @@ function toggleSearchScope(){
   if(btn){btn.classList.toggle('active',searchScope==='all');btn.textContent=searchScope==='all'?'Todo':(homeAnnualMode?'Año':'Mes');}
   updateFilterCount();renderTxList();
 }
+function searchScopeAll(){
+  if(searchScope==='all')return;
+  toggleSearchScope();
+}
 var _txLastGroupKey='';
 function getFilteredSortedTx(){
   ensureTxIndices();
@@ -702,8 +709,11 @@ function renderTxList(){
     var countNoun=totalCount===1?'movimiento':'movimientos';
     summaryHtml='<div class="tx-filtered-summary"><span>'+totalCount+' '+countNoun+'</span><span class="tx-filtered-total">Total: '+sumStr+'</span></div>';
   }
+  var canJumpAll=!!(searchQuery&&searchQuery.trim()&&searchScope!=='all');
   var emptyMsg=isFiltered
-    ? renderEmptyState('Sin coincidencias', 'No hay movimientos que coincidan con la búsqueda o filtros.', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>')
+    ? (canJumpAll
+      ? '<div class="empty-state"><div class="empty-state-icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div><strong>Sin coincidencias en '+(homeAnnualMode?'este año':'este mes')+'</strong><small>No hay movimientos que coincidan con tu búsqueda en este periodo.</small><button type="button" class="empty-state-btn" data-action="search-scope-all">Buscar en todo el historial</button></div>'
+      : renderEmptyState('Sin coincidencias', 'No hay movimientos que coincidan con la búsqueda o filtros.', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>'))
     : renderEmptyState('Sin movimientos', 'No hay gastos ni ingresos registrados en este periodo.', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>');
   wrap.innerHTML=txHtml?(summaryHtml+txHtml):emptyMsg;
 }
@@ -930,6 +940,13 @@ async function catDragEnd(){
   }
   refreshTab();
 }
+var catSortMode='manual';
+function setCatSortMode(mode){
+  if(mode!=='manual'&&mode!=='spent'&&mode!=='budget')mode='manual';
+  if(catSortMode===mode)return;
+  catSortMode=mode;
+  refreshTab();
+}
 function renderCatTab(el,prefix){
   prefix=prefix||'';
   var curYm=monthKey(viewYear,viewMonth);
@@ -944,18 +961,48 @@ function renderCatTab(el,prefix){
   var totalInc=Object.values(bycatInc).reduce(function(a,b){return a+b;},0)||1;
   var activeCats=categories.filter(function(c){return !c.archived;});
   var archivedCats=categories.filter(function(c){return c.archived;});
+  var displayCats=activeCats.slice();
+  if(!catEditMode&&catSortMode!=='manual'&&displayCats.length>1){
+    var idxMap={};
+    displayCats.forEach(function(c,i){idxMap[c.id]=i;});
+    function catAmt(c){return roundMoney(isIncomeCat(c.id)?(bycatInc[c.id]||0):(bycat[c.id]||0));}
+    function catBud(c){return isIncomeCat(c.id)?0:roundMoney(homeAnnualMode?budgetForCatRange(c.id,viewYear+'-01',viewYear+'-12'):budgetForCat(c.id));}
+    displayCats.sort(function(a,b){
+      if(catSortMode==='spent'){
+        var d=catAmt(b)-catAmt(a);
+        return Math.abs(d)>0.001?d:(idxMap[a.id]-idxMap[b.id]);
+      }
+      var ba=catBud(a),bb=catBud(b);
+      var hasA=ba>0?1:0,hasB=bb>0?1:0;
+      if(hasA!==hasB)return hasB-hasA;
+      if(hasA&&hasB){
+        var pa=catAmt(a)/ba,pb=catAmt(b)/bb;
+        if(Math.abs(pb-pa)>0.0001)return pb-pa;
+      }
+      var d2=catAmt(b)-catAmt(a);
+      return Math.abs(d2)>0.001?d2:(idxMap[a.id]-idxMap[b.id]);
+    });
+  }
 
   var html='<div class="cat-head-row">'
     +'<div class="section-title">Presupuesto y gastos '+(homeAnnualMode?'del año '+viewYear:'del mes')+'</div>'
     +'<button type="button" class="cat-edit-mode-btn'+(catEditMode?' active':'')+'" data-action="toggle-cat-edit">'
     +(catEditMode?'<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Listo':'<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> Editar')
     +'</button>'
-    +'</div><div id="catDragList">';
+    +'</div>'
+    +(!catEditMode&&activeCats.length>1
+      ?'<div class="cat-sort-bar" role="group" aria-label="Ordenar categorías">'
+        +'<button type="button" class="cat-sort-pill'+(catSortMode==='manual'?' active':'')+'" data-action="set-cat-sort" data-mode="manual">Orden manual</button>'
+        +'<button type="button" class="cat-sort-pill'+(catSortMode==='spent'?' active':'')+'" data-action="set-cat-sort" data-mode="spent">Mayor gasto</button>'
+        +'<button type="button" class="cat-sort-pill'+(catSortMode==='budget'?' active':'')+'" data-action="set-cat-sort" data-mode="budget">% presupuesto</button>'
+        +'</div>'
+      :'')
+    +'<div id="catDragList">';
 
-  if(!activeCats.length){
+  if(!displayCats.length){
     html+=renderEmptyState('Sin categorías activas', 'Crea una categoría para organizar tus presupuestos.', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h7"/></svg>');
   } else {
-  activeCats.forEach(function(c){
+  displayCats.forEach(function(c){
     var isInc=isIncomeCat(c.id);
     var catMode=(homeAnnualMode||isInc)?0:getCategoryCalcMode(c.id,curYm);
     var isExcluded=!homeAnnualMode&&!isInc&&isCategoryExcludedFromExpense(c.id,curYm);
@@ -1802,6 +1849,9 @@ function renderAnnualTab(el){
   var hasUncompExp=uncompExpData.some(function(v){return v>0;});
   var hasBarData=incData.some(function(v){return v>0;})||expData.some(function(v){return v>0;})||hasUncompExp;
   var annualSubView = window._annualSubView || 'charts';
+  var nwMode = window._annualNetWorthMode === 'total' ? 'total' : 'accounts';
+  var totalLineLabel = (isPriv && (hasInvAccount || hasInvOps)) ? 'Patrimonio total (sin inversión)' : 'Patrimonio total';
+  var totalLineLegend = legItem('#007AFF', totalLineLabel);
   el.innerHTML='<div class="annual-wrap">'
     +'<div class="chart-year-nav"><button class="nav-btn" data-action="chart-year" data-delta="-1" aria-label="Año anterior">'+prevIcon+'</button><div class="chart-year-label">'+chartYear+'</div><button class="nav-btn" data-action="chart-year" data-delta="1" aria-label="Año siguiente">'+nextIcon+'</button></div>'
     +'<div class="annual-nav-pills">'
@@ -1814,7 +1864,7 @@ function renderAnnualTab(el){
     +'<div class="compare-card"><div class="compare-label">Ingresos · '+cmpMonthTag+'</div><div class="compare-val" style="color:var(--green-text)">'+fmtPrivacy(curInc)+'</div>'+incDiffHtml+'</div>'
     +'</div>'
     +'<div class="chart-card"><div class="chart-card-title">Ingresos vs gastos mensuales</div>'+(hasBarData?'<canvas id="barChartCanvas"></canvas><div class="chart-legend">'+legItem('#34C759','Ingresos')+legItem('#FF3B30','Gastos')+(hasUncompExp?legItem('rgba(255,59,48,0.32)','No computados'):'')+legItem('#FF9500','Ahorro')+'</div>':'<div class="cat-chart-empty">Sin ingresos ni gastos en '+chartYear+'</div>')+'</div>'
-    +'<div class="chart-card" id="lineChartCard"><div class="chart-card-title">Evolución del patrimonio</div><canvas id="lineChartCanvas"></canvas><div class="chart-legend">'+lineLegend+'</div></div>'
+    +'<div class="chart-card" id="lineChartCard"><div class="chart-card-head"><div class="chart-card-title">Evolución del patrimonio</div><div class="chart-seg" role="tablist" aria-label="Modo de evolución"><button type="button" class="chart-seg-btn'+(nwMode==='accounts'?' active':'')+'" data-action="set-nw-mode" data-mode="accounts">Por cuentas</button><button type="button" class="chart-seg-btn'+(nwMode==='total'?' active':'')+'" data-action="set-nw-mode" data-mode="total">Total</button></div></div><canvas id="lineChartCanvas"></canvas><div class="chart-legend" id="lineChartLegend">'+(nwMode==='total'?totalLineLegend:lineLegend)+'</div></div>'
     +'</div>'
     +'<div id="annualSecStats" style="display:'+(annualSubView==='stats'?'block':'none')+'">'
     +statsHtml
@@ -1889,11 +1939,24 @@ function renderAnnualTab(el){
       };
     });
   }
+  function buildCombinedNetWorthSeries(accountSeries){
+    var totData=Array.from({length:12},function(_,m){
+      var sum=0,hasAny=false;
+      accountSeries.forEach(function(se){
+        var v=se&&se.data?se.data[m]:null;
+        if(v!==null&&v!==undefined&&!isNaN(v)){sum+=v;hasAny=true;}
+      });
+      return hasAny?roundMoney(sum):null;
+    });
+    return [{label:totalLineLabel,color:'#007AFF',bold:true,data:totData}];
+  }
   var series=buildNetWorthSeries();
+  var totalSeries=buildCombinedNetWorthSeries(series);
+  var activeLineSeries=nwMode==='total'?totalSeries:series;
   var hasLinePoints=series.some(function(se){return se.data.some(function(v){return v!==null&&!isNaN(v);});});
   var lineCanvas=document.getElementById('lineChartCanvas');
   if(hasLinePoints&&lineCanvas){
-    drawLineChart(lineCanvas,series,lineLabels);
+    drawLineChart(lineCanvas,activeLineSeries,lineLabels);
     if(hasInvOps&&!isPriv&&typeof fetchQuotesStaggered==='function'&&!isOffline&&navigator.onLine){
       var openPositions=investmentPositionList();
       var missingQuotes=openPositions.some(function(p){
@@ -1906,9 +1969,11 @@ function renderAnnualTab(el){
           var lcNow=document.getElementById('lineChartCanvas');
           if(!lcNow||activeTab!==3)return;
           var updatedSeries=buildNetWorthSeries();
+          var updatedTotal=buildCombinedNetWorthSeries(updatedSeries);
           window._lastAnnualSeries=updatedSeries;
+          window._lastAnnualTotalSeries=updatedTotal;
           delete lcNow._lineSig;
-          drawLineChart(lcNow,updatedSeries,lineLabels);
+          drawLineChart(lcNow,window._annualNetWorthMode==='total'?updatedTotal:updatedSeries,lineLabels);
         }).catch(function(){});
       }
     }
@@ -1916,7 +1981,25 @@ function renderAnnualTab(el){
     var lineCard=document.getElementById('lineChartCard');
     if(lineCard)lineCard.innerHTML='<div class="chart-card-title">Evolución del patrimonio</div><div class="cat-chart-empty">Sin datos de patrimonio en '+chartYear+'</div>';
   }
-  window._lastAnnualIncData=incData; window._lastAnnualExpData=expData; window._lastAnnualUncompExpData=uncompExpData; window._lastAnnualSavData=savData; window._lastAnnualSeries=series;
+  window._lastAnnualIncData=incData; window._lastAnnualExpData=expData; window._lastAnnualUncompExpData=uncompExpData; window._lastAnnualSavData=savData; window._lastAnnualSeries=series; window._lastAnnualTotalSeries=totalSeries; window._lastAnnualLineLegend=lineLegend; window._lastAnnualTotalLegend=totalLineLegend;
+}
+
+function setAnnualNetWorthMode(mode){
+  mode=(mode==='total')?'total':'accounts';
+  if(window._annualNetWorthMode===mode)return;
+  window._annualNetWorthMode=mode;
+  saveUiState();
+  document.querySelectorAll('.chart-seg-btn[data-action="set-nw-mode"]').forEach(function(b){
+    b.classList.toggle('active',b.getAttribute('data-mode')===mode);
+  });
+  var leg=document.getElementById('lineChartLegend');
+  if(leg)leg.innerHTML=(mode==='total'?window._lastAnnualTotalLegend:window._lastAnnualLineLegend)||'';
+  var lc=document.getElementById('lineChartCanvas');
+  var targetSeries=(mode==='total'?window._lastAnnualTotalSeries:window._lastAnnualSeries);
+  if(lc&&targetSeries){
+    delete lc._lineSig;
+    drawLineChart(lc,targetSeries,MONTHS_S.slice());
+  }
 }
 
 function setAnnualView(v){
@@ -1932,7 +2015,8 @@ function setAnnualView(v){
     if(bc)delete bc._barSig;
     if(lc)delete lc._lineSig;
     if(bc&&window._lastAnnualIncData)drawBarChart(bc,window._lastAnnualIncData,window._lastAnnualExpData,window._lastAnnualSavData,window._lastAnnualUncompExpData);
-    if(lc&&window._lastAnnualSeries)drawLineChart(lc,window._lastAnnualSeries,MONTHS_S.slice());
+    var activeSeries=(window._annualNetWorthMode==='total'?window._lastAnnualTotalSeries:window._lastAnnualSeries);
+    if(lc&&activeSeries)drawLineChart(lc,activeSeries,MONTHS_S.slice());
   }
 }
 
